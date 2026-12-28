@@ -1,0 +1,11 @@
+# dsh plugin bundle layer: `dsh plugin --profile <name> add <this package>`
+# reads this file and merges it into the target profile.
+#
+# The host half owns the agent-facing tools and the IPC routes under
+# /api/dsh-business-graph/*. All the knowledge lives in the `business-graph`
+# core package, which is bundled into the host half, so the plugin has no
+# runtime dependency. The browser half is loaded from the `dsh.client`
+# manifest in package.json.
+- insert:
+    - id: business-graph
+      name: 'dsh-business-graph'

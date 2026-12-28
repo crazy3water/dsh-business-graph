@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" fill="none">
+  <g stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- capability -> entry -->
+    <path d="M 152 148 L 199 148" />
+    <!-- entry -> symbol -->
+    <path d="M 316 148 L 349 148" />
+    <!-- entry -> rule -->
+    <path d="M 316 128 Q 384 88 443 88" />
+    <!-- symbol -> decision -->
+    <path d="M 386 176 C 414 202 428 216 451 216" />
+    <!-- rule -> decision -->
+    <path d="M 512 116 L 512 173" />
+  </g>
+
+  <g fill="#94a3b8">
+    <path d="M 208 148 L 199 143 L 199 153 Z" />
+    <path d="M 358 148 L 349 143 L 349 153 Z" />
+    <path d="M 452 88 L 443 83 L 443 93 Z" />
+    <path d="M 460 216 L 451 211 L 451 221 Z" />
+    <path d="M 512 182 L 507 173 L 517 173 Z" />
+  </g>
+
+  <!-- capability -->
+  <rect x="44" y="116" width="108" height="64" rx="30" fill="#a78bfa" fill-opacity="0.18" stroke="#a78bfa" stroke-width="2.5" />
+  <circle cx="98" cy="148" r="11" fill="#a78bfa" fill-opacity="0.45" stroke="#a78bfa" stroke-width="1.5" />
+
+  <!-- entry -->
+  <rect x="208" y="116" width="108" height="64" rx="12" fill="#60a5fa" fill-opacity="0.18" stroke="#60a5fa" stroke-width="2.5" />
+
+  <!-- symbol -->
+  <circle cx="386" cy="148" r="28" fill="#94a3b8" fill-opacity="0.18" stroke="#94a3b8" stroke-width="2.5" />
+  <circle cx="386" cy="148" r="11" fill="#94a3b8" fill-opacity="0.4" stroke="#94a3b8" stroke-width="1.5" />
+
+  <!-- rule -->
+  <rect x="452" y="60" width="120" height="56" rx="12" fill="#34d399" fill-opacity="0.18" stroke="#34d399" stroke-width="2.5" />
+  <rect x="466" y="74" width="20" height="12" rx="6" fill="#34d399" fill-opacity="0.4" stroke="#34d399" stroke-width="1.5" />
+  <rect x="494" y="80" width="56" height="4" rx="2" fill="#34d399" fill-opacity="0.4" />
+
+  <!-- decision -->
+  <path d="M 512 182 L 564 216 L 512 250 L 460 216 Z" fill="#fbbf24" fill-opacity="0.18" stroke="#fbbf24" stroke-width="2.5" />
+  <path d="M 512 202 L 540 216 L 512 230 L 484 216 Z" fill="#fbbf24" fill-opacity="0.35" stroke="#fbbf24" stroke-width="1.5" />
+</svg>

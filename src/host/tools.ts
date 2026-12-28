@@ -1,0 +1,1914 @@
+/**
+ * Model-facing tools.
+ *
+ * The nine tools form one loop:
+ *
+ *   `business_catalog`  — what does this product expose?
+ *   `business_analyze`  — what does one entry reach, and where does it decide?
+ *   `business_resolve`  — what does this business word mean in the code?
+ *   `business_paths`    — what would a change on this word touch?
+ *   `business_confirm`  — what did we learn, and where does it live in code?
+ *   `business_bind`     — what does the data decide that the code cannot say?
+ *   `business_review`   — which of these places carry a rule, and which do not?
+ *   `business_coverage` — what does the team know, and what is still dark?
+ *   `business_graph`    — what is the whole picture?
+ *
+ * `business_paths` is the one that answers the question the tool exists for:
+ * "this requirement talks about *that*, what does the product already do
+ * there?" It answers with the rules that are already written down, the
+ * decision points that have no rule yet, and the size of the change.
+ *
+ * `business_bind` is the one that reaches past the code: the places where the
+ * product is assembled by data (a table of rules, a file of formulas) are
+ * invisible to a static analyser, and only somebody who can reach that data
+ * can say what it holds.
+ *
+ * `business_review` and `business_coverage` close the loop. Reviewing is the
+ * handover: somebody reads the code and judges every place where it decides,
+ * keeping the ones that carry a rule and putting the rest aside. The coverage
+ * map is what that handover leaves behind — not code coverage, but the map of
+ * what the next person still does not know.
+ *
+ * Every tool returns lossless JSON: a key that would hold `undefined` does
+ * not exist at all, because a value of `undefined` is not JSON.
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+
+import {
+  buildGraph,
+  confirmTerm,
+  readCandidateSource,
+  resolveTerm,
+  tracePaths,
+} from 'business-graph'
+
+import type { GraphContext } from './context'
+import { resolveRoot } from './context'
+import { CORE_VERSION } from '../shared/version'
+
+/**
+ * The agent that called the tool, when the harness tells us.
+ *
+ * A tool may also be run outside the harness — by the CLI, or by a test —
+ * and then nobody signed the call. The review still has to work; it is
+ * simply attributed to nobody.
+ */
+function callerAgent(exec: ToolRunContext | undefined): string {
+  const agent = (exec as { agent?: { id?: unknown } } | undefined)?.agent
+  return agent?.id === undefined ? 'unknown' : String(agent.id)
+}
+
+/** Read a string field. */
+function str(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+/** Read a trimmed string field. */
+function trimmed(value: unknown): string | undefined {
+  const text = str(value).trim()
+  return text ? text : undefined
+}
+
+/** Read a number field. */
+function num(value: unknown): number | undefined {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+/** Read a boolean field. */
+function bool(value: unknown): boolean {
+  return value === true
+}
+
+/**
+ * Install the business graph tools on the host context.
+ *
+ * @returns a disposer that unregisters every tool this call registered.
+ */
+export function registerGraphTools(ctx: Context, context: GraphContext): () => void {
+  const catalog: ToolDefinition = {
+    name: 'business_catalog',
+    description:
+      'List the product entries of a project that CodeGraph has indexed, with ' +
+      'the signals that show which ones matter (test coverage, number of ' +
+      'sibling routes in the same file). Use it first to find the entrances ' +
+      'of a product; the catalogue is the shortlist, not the whole source tree.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description:
+            'Absolute path of the repository to inspect. Optional: when it is ' +
+            'missing the plugin falls back to the configured default and then ' +
+            'to the project it used last.',
+        },
+        method: {
+          type: 'string',
+          description: 'Optional HTTP method filter, e.g. GET or POST.',
+        },
+        contains: {
+          type: 'string',
+          description: 'Optional substring filter over the route path or the file.',
+        },
+        limit: {
+          type: 'number',
+          description: 'How many routes to return (default 60, max 500).',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project_root: { type: 'string' },
+          total: { type: 'number' },
+          codegraph_initialized: { type: 'boolean' },
+          routes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                method: { type: 'string' },
+                path: { type: 'string' },
+                file: { type: 'string' },
+                line: { type: 'number' },
+                score: { type: 'number' },
+                test_count: { type: 'number' },
+                reasons: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['method', 'path', 'file', 'line', 'score', 'test_count', 'reasons'],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['project_root', 'total', 'codegraph_initialized', 'routes', 'warnings'],
+      },
+      render: (_args, value) => {
+        const row = value as {
+          total: number
+          routes: Array<{ method: string; path: string; file: string; line: number; score: number }>
+          warnings: string[]
+        }
+        const lines = row.routes.map(
+          (route) =>
+            `${String(route.score).padStart(4, ' ')}  ${route.method || 'ANY'} ${route.path}  ` +
+            `(${route.file}:${route.line})`,
+        )
+        const head = `${row.total} entry/entries in the catalogue.`
+        const warnings = row.warnings.length
+          ? `\nWarnings:\n- ${row.warnings.join('\n- ')}`
+          : ''
+        return [{ type: 'text', text: [head, ...lines].join('\n') + warnings }]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const result = await context.service.catalog(root, {
+        method: trimmed(input.method),
+        contains: trimmed(input.contains),
+        limit: num(input.limit),
+      })
+      return {
+        project_root: root,
+        total: result.total,
+        codegraph_initialized: result.codegraph.initialized,
+        routes: result.routes.map((route) => ({
+          method: route.method,
+          path: route.path,
+          file: route.file,
+          line: route.line,
+          score: route.score,
+          test_count: route.testCount,
+          reasons: route.reasons,
+        })),
+        warnings: [
+          ...(guessed ? [`the repository was guessed: ${root}`] : []),
+          ...result.warnings,
+        ],
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'List product entries',
+      kind: 'other',
+      rawInput: str((args as { project_root?: string })?.project_root),
+    }),
+  }
+
+  const analyze: ToolDefinition = {
+    name: 'business_analyze',
+    description:
+      'Analyse one product entry: resolve the route, walk the call chain ' +
+      'behind it with CodeGraph and list the places where the code decides ' +
+      'something (each with file and line). This is the raw material for ' +
+      'writing business rules — read the cited lines before stating a rule, ' +
+      'and keep the file and line of every rule you state.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description:
+            'Absolute path of the repository to inspect. Optional: when it is ' +
+            'missing the plugin falls back to the configured default and then ' +
+            'to the project it used last.',
+        },
+        method: {
+          type: 'string',
+          description: 'HTTP method of the entry, e.g. GET or POST. Optional but recommended.',
+        },
+        path: {
+          type: 'string',
+          description: 'Route path of the entry, e.g. /api/alerts. Required.',
+        },
+        depth: {
+          type: 'number',
+          description: 'How deep to walk the call chain (default 3, max 6).',
+        },
+        max_candidates: {
+          type: 'number',
+          description: 'How many decision points to return (default 80, max 300).',
+        },
+        include_source: {
+          type: 'boolean',
+          description:
+            'Include the source of every decision point. Off by default: read the ' +
+            'file with your own tools unless the caller asks for the excerpt.',
+        },
+      },
+      required: ['path'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project_root: { type: 'string' },
+          method: { type: 'string' },
+          path: { type: 'string' },
+          match: { type: 'string' },
+          route: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              method: { type: 'string' },
+              path: { type: 'string' },
+              file: { type: 'string' },
+              line: { type: 'number' },
+            },
+            required: ['method', 'path', 'file', 'line'],
+          },
+          entry: {
+            oneOf: [
+              {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  file: { type: 'string' },
+                  line: { type: 'number' },
+                  signature: { type: 'string' },
+                  parameters: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['file', 'line', 'signature', 'parameters'],
+              },
+              { type: 'null' },
+            ],
+          },
+          chain: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                symbol: { type: 'string' },
+                file: { type: 'string' },
+                line: { type: 'number' },
+                role: { type: 'string' },
+              },
+              required: ['symbol', 'file', 'line', 'role'],
+            },
+          },
+          candidates: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string' },
+                file: { type: 'string' },
+                line: { type: 'number' },
+                kind: { type: 'string' },
+                text: { type: 'string' },
+                condition: { type: 'string' },
+                importance: { type: 'number' },
+                source: { type: 'string' },
+              },
+              required: ['id', 'file', 'line', 'kind', 'text', 'condition', 'importance'],
+            },
+          },
+          files: { type: 'array', items: { type: 'string' } },
+          remembered: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              profile_id: { type: 'string' },
+              created: { type: 'boolean' },
+              rules: { type: 'number' },
+              branches: { type: 'number' },
+            },
+            required: ['profile_id', 'created', 'rules', 'branches'],
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: [
+          'project_root',
+          'method',
+          'path',
+          'match',
+          'route',
+          'entry',
+          'chain',
+          'candidates',
+          'files',
+          'warnings',
+        ],
+      },
+      render: (_args, value) => {
+        const row = value as {
+          method: string
+          path: string
+          match: string
+          route: { file: string; line: number }
+          chain: Array<{ symbol: string; file: string; line: number; role: string }>
+          candidates: Array<{ file: string; line: number; condition: string; importance: number }>
+          remembered: { created: boolean; rules: number; branches: number }
+          warnings: string[]
+        }
+        const chain = row.chain.map(
+          (step) => `  ${step.role.padEnd(10, ' ')} ${step.symbol} (${step.file}:${step.line})`,
+        )
+        const candidates = row.candidates
+          .slice(0, 40)
+          .map(
+            (candidate) =>
+              `  ${candidate.importance.toFixed(2)}  ${candidate.file}:${candidate.line}  ${candidate.condition}`,
+          )
+        const warnings = row.warnings.length ? `\nWarnings:\n- ${row.warnings.join('\n- ')}` : ''
+        const remembered = row.remembered
+          ? `\nRemembered: ${row.remembered.created ? 'a new entry' : 'an existing entry'} — ` +
+            `${row.remembered.branches} branch(es) and ${row.remembered.rules} rule(s) in the knowledge base.`
+          : ''
+        return [
+          {
+            type: 'text',
+            text:
+              `${row.method || 'ANY'} ${row.path} (match: ${row.match}) at ${row.route.file}:${row.route.line}\n` +
+              `Call chain:\n${chain.join('\n') || '  (empty)'}\n` +
+              `Decision points (${row.candidates.length}):\n${candidates.join('\n') || '  (none)'}` +
+              remembered +
+              warnings,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const path = str(input.path).trim()
+      if (!path) throw new Error('business_analyze requires path')
+      const includeSource = bool(input.include_source)
+      const root = resolveRoot(context, str(input.project_root)).root
+      const result = await context.service.analyze(root, str(input.method), path, {
+        depth: num(input.depth),
+        maxCandidates: num(input.max_candidates),
+        includeSource,
+      })
+      if (!result.route) {
+        throw new Error(`business_analyze: no entry matches ${path}`)
+      }
+      // An analysis is only worth keeping if it is remembered: the chain and
+      // the branches of this entry are written into the knowledge base, so
+      // the graph can show them and the next requirement can be weighed
+      // against them.
+      const remembered = context.service.rememberAnalysis(root, result)
+      return {
+        project_root: result.project.rootPath,
+        method: result.route.method,
+        path: result.route.path,
+        match: result.match,
+        route: {
+          method: result.route.method,
+          path: result.route.path,
+          file: result.route.file,
+          line: result.route.line,
+        },
+        entry: result.entry,
+        chain: result.chain.map((step) => ({
+          symbol: step.symbol,
+          file: step.file,
+          line: step.line,
+          role: step.role,
+        })),
+        candidates: result.candidates.map((candidate) => {
+          const source = includeSource
+            ? readCandidateSource(result.project.rootPath, candidate)
+            : undefined
+          return {
+            id: candidate.id,
+            file: candidate.file,
+            line: candidate.line,
+            kind: candidate.kind,
+            text: candidate.text,
+            condition: candidate.condition,
+            importance: candidate.importance,
+            ...(source === undefined ? {} : { source }),
+          }
+        }),
+        files: result.files,
+        remembered: {
+          profile_id: remembered.profileId,
+          created: remembered.created,
+          rules: remembered.rules,
+          branches: remembered.candidates,
+        },
+        warnings: result.warnings,
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Analyse product entry',
+      kind: 'other',
+      rawInput: str((args as { path?: string })?.path),
+    }),
+  }
+
+  const resolve: ToolDefinition = {
+    name: 'business_resolve',
+    description:
+      'Resolve a business term — the words a product manager uses — into the ' +
+      'entries, rules and code places it refers to. Give it the term in the ' +
+      'product’s own language; it returns what the term could mean, how sure ' +
+      'it is, and which entries it leads to. Use it before business_paths: a ' +
+      'term that resolves to nothing is a term the graph has not learned yet.',
+    parameters: {
+      type: 'object',
+      properties: {
+        term: {
+          type: 'string',
+          description: 'The business term, in the product’s own language.',
+        },
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        limit: {
+          type: 'number',
+          description: 'How many matches to return (default 20).',
+        },
+      },
+      required: ['term'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          term: { type: 'string' },
+          matches: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                node_id: { type: 'string' },
+                kind: { type: 'string' },
+                label: { type: 'string' },
+                via: { type: 'string' },
+                matched: { type: 'string' },
+                score: { type: 'number' },
+                file: { type: 'string' },
+                line: { type: 'number' },
+              },
+              required: ['node_id', 'kind', 'label', 'via', 'matched', 'score'],
+            },
+          },
+          entries: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                method: { type: 'string' },
+                path: { type: 'string' },
+                title: { type: 'string' },
+                profile_id: { type: 'string' },
+              },
+              required: ['method', 'path', 'title', 'profile_id'],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['term', 'matches', 'entries', 'warnings'],
+      },
+      render: (_args, value) => {
+        const row = value as {
+          term: string
+          matches: Array<{ score: number; kind: string; label: string; via: string }>
+          entries: Array<{ method: string; path: string; title: string }>
+          warnings: string[]
+        }
+        const matches = row.matches.map(
+          (match) =>
+            `${String(match.score).padStart(3, ' ')}  [${match.kind}] ${match.label}  (via ${match.via})`,
+        )
+        const entries = row.entries.map(
+          (entry) => `  ${entry.method} ${entry.path} — ${entry.title}`,
+        )
+        const warnings = row.warnings.length ? `\nWarnings:\n- ${row.warnings.join('\n- ')}` : ''
+        return [
+          {
+            type: 'text',
+            text:
+              `"${row.term}" → ${row.matches.length} match(es)\n` +
+              `${matches.join('\n') || '  (nothing)'}\n` +
+              (entries.length ? `Entries:\n${entries.join('\n')}\n` : '') +
+              warnings,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const term = str(input.term).trim()
+      if (!term) throw new Error('business_resolve requires term')
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const result = resolveTerm(context.store, term, {
+        projectRoot: root,
+        limit: num(input.limit) ?? 20,
+      })
+      return {
+        term: result.term,
+        matches: result.matches.map((match) => ({
+          node_id: match.nodeId,
+          kind: match.kind,
+          label: match.label,
+          via: match.via,
+          matched: match.matched,
+          score: match.score,
+          ...(match.file === undefined ? {} : { file: match.file }),
+          ...(match.line === undefined ? {} : { line: match.line }),
+        })),
+        entries: result.entries.map((entry) => ({
+          method: entry.method,
+          path: entry.path,
+          title: entry.title,
+          profile_id: entry.profileId,
+        })),
+        warnings: [...(guessed ? [`the repository was guessed: ${root}`] : []), ...result.warnings],
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Resolve business term',
+      kind: 'other',
+      rawInput: str((args as { term?: string })?.term),
+    }),
+  }
+
+  const paths: ToolDefinition = {
+    name: 'business_paths',
+    description:
+      'Trace what a change on a business term would touch. This is the tool ' +
+      'for assessing a requirement: it returns, per affected entry, the rules ' +
+      'that are already written down, the decision points that have no rule ' +
+      'yet (each with file and line), the gaps in the knowledge and a rough ' +
+      'size of the change. Read the cited lines before promising a design.',
+    parameters: {
+      type: 'object',
+      properties: {
+        term: {
+          type: 'string',
+          description: 'The business term or requirement text to trace.',
+        },
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        include_code: {
+          type: 'boolean',
+          description:
+            'Read the live code for the decision points (default true). When it ' +
+            'is off the stored call chain is used instead.',
+        },
+        depth: {
+          type: 'number',
+          description: 'How deep to walk the call chain (default 3, max 6).',
+        },
+      },
+      required: ['term'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          term: { type: 'string' },
+          entries: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                method: { type: 'string' },
+                path: { type: 'string' },
+                title: { type: 'string' },
+                status: { type: 'string' },
+                effort: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    level: { type: 'string' },
+                    files: { type: 'number' },
+                    symbols: { type: 'number' },
+                    uncovered_decisions: { type: 'number' },
+                    known_rules: { type: 'number' },
+                  },
+                  required: ['level', 'files', 'symbols', 'uncovered_decisions', 'known_rules'],
+                },
+                affected_rules: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      title: { type: 'string' },
+                      statement: { type: 'string' },
+                      kind: { type: 'string' },
+                      evidence: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          additionalProperties: false,
+                          properties: {
+                            file: { type: 'string' },
+                            line: { type: 'number' },
+                          },
+                          required: ['file', 'line'],
+                        },
+                      },
+                      in_path: { type: 'boolean' },
+                    },
+                    required: ['title', 'statement', 'kind', 'evidence', 'in_path'],
+                  },
+                },
+                decision_points: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      id: { type: 'string' },
+                      file: { type: 'string' },
+                      line: { type: 'number' },
+                      kind: { type: 'string' },
+                      condition: { type: 'string' },
+                      importance: { type: 'number' },
+                      covered_by: { type: 'string' },
+                    },
+                    required: ['id', 'file', 'line', 'kind', 'condition', 'importance'],
+                  },
+                },
+                chain: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      symbol: { type: 'string' },
+                      file: { type: 'string' },
+                      line: { type: 'number' },
+                      role: { type: 'string' },
+                    },
+                    required: ['symbol', 'file', 'line', 'role'],
+                  },
+                },
+                gaps: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      kind: { type: 'string' },
+                      message: { type: 'string' },
+                      action: { type: 'string' },
+                    },
+                    required: ['kind', 'message', 'action'],
+                  },
+                },
+              },
+              required: [
+                'method',
+                'path',
+                'title',
+                'status',
+                'effort',
+                'affected_rules',
+                'decision_points',
+                'chain',
+                'gaps',
+              ],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['term', 'entries', 'warnings'],
+      },
+      render: (_args, value) => {
+        const row = value as {
+          term: string
+          entries: Array<{
+            method: string
+            path: string
+            title: string
+            effort: { level: string; files: number; uncovered_decisions: number; known_rules: number }
+            affected_rules: Array<{ title: string; statement: string; kind: string; evidence: Array<{ file: string; line: number }> }>
+            decision_points: Array<{ file: string; line: number; condition: string; covered_by?: string }>
+            gaps: Array<{ message: string; action: string }>
+          }>
+          warnings: string[]
+        }
+        const blocks = row.entries.map((entry) => {
+          const rules = entry.affected_rules.map(
+            (rule) =>
+              `    · [${rule.kind}] ${rule.title}: ${rule.statement}  [${rule.evidence
+                .map((point) => `${point.file}:${point.line}`)
+                .join(', ')}]`,
+          )
+          const points = entry.decision_points
+            .slice(0, 25)
+            .map(
+              (point) =>
+                `    · ${point.file}:${point.line}  ${point.condition}  ${
+                  point.covered_by ? `· 已有规则: ${point.covered_by}` : '· 未沉淀'
+                }`,
+            )
+          const gaps = entry.gaps.map((gap) => `    · ${gap.message} → ${gap.action}`)
+          return [
+            `${entry.method} ${entry.path} — ${entry.title}`,
+            `  工作量 ${entry.effort.level}（文件 ${entry.effort.files} · 未沉淀决策 ${entry.effort.uncovered_decisions} · 已知规则 ${entry.effort.known_rules}）`,
+            `  已沉淀规则 (${entry.affected_rules.length})`,
+            ...(rules.length ? rules : ['    (none)']),
+            `  决策点 (${entry.decision_points.length})`,
+            ...(points.length ? points : ['    (none)']),
+            ...(gaps.length ? ['  知识缺口', ...gaps] : []),
+          ].join('\n')
+        })
+        const warnings = row.warnings.length ? `\nWarnings:\n- ${row.warnings.join('\n- ')}` : ''
+        return [
+          {
+            type: 'text',
+            text:
+              `变更影响：${row.term}\n\n` +
+              (blocks.join('\n\n') || '  (no entry matched the term)') +
+              warnings,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const term = str(input.term).trim()
+      if (!term) throw new Error('business_paths requires term')
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const result = await tracePaths(context.store, context.codeGraph, term, {
+        projectRoot: root,
+        includeCode: input.include_code !== false,
+        depth: num(input.depth) ?? 3,
+      })
+      return {
+        term: result.term,
+        entries: result.entries.map((entry) => ({
+          method: entry.method,
+          path: entry.path,
+          title: entry.title,
+          status: entry.status,
+          effort: {
+            level: entry.effort.level,
+            files: entry.effort.files,
+            symbols: entry.effort.symbols,
+            uncovered_decisions: entry.effort.uncoveredDecisions,
+            known_rules: entry.effort.knownRules,
+          },
+          affected_rules: entry.affectedRules.map((rule) => ({
+            title: rule.title,
+            statement: rule.statement,
+            kind: rule.kind,
+            evidence: rule.evidence.map((point) => ({
+              file: point.file,
+              line: point.line,
+            })),
+            in_path: rule.inPath,
+          })),
+          decision_points: entry.decisionPoints.map((point) => ({
+            id: point.id,
+            file: point.file,
+            line: point.line,
+            kind: point.kind,
+            condition: point.condition,
+            importance: point.importance,
+            ...(point.coveredBy === null
+              ? {}
+              : { covered_by: point.coveredBy.title }),
+          })),
+          chain: entry.chain.map((step) => ({
+            symbol: step.symbol,
+            file: step.file,
+            line: step.line,
+            role: step.role,
+          })),
+          gaps: entry.gaps.map((gap) => ({
+            kind: gap.kind,
+            message: gap.message,
+            action: gap.action,
+          })),
+        })),
+        warnings: [...(guessed ? [`the repository was guessed: ${root}`] : []), ...result.warnings],
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Trace business paths',
+      kind: 'other',
+      rawInput: str((args as { term?: string })?.term),
+    }),
+  }
+
+  const confirm: ToolDefinition = {
+    name: 'business_confirm',
+    description:
+      'Write one business rule into the graph, anchored at the code that ' +
+      'carries it. The rule must name the file and line it was read from: a ' +
+      'rule without evidence is a guess, and a guess is worse than nothing ' +
+      'because it will be trusted later. Confirming a rule marks the entry as ' +
+      'confirmed, so it becomes part of what the product is known to do.',
+    parameters: {
+      type: 'object',
+      properties: {
+        method: { type: 'string', description: 'HTTP method of the entry.' },
+        path: { type: 'string', description: 'Route path of the entry.' },
+        decision: {
+          type: 'string',
+          description:
+            'Where the rule lives in code, as `file:line`. The line must be one ' +
+            'of the decision points the analysis reported.',
+        },
+        title: { type: 'string', description: 'Short label, e.g. "额度上限".' },
+        statement: {
+          type: 'string',
+          description: 'The rule itself, written in the product’s language.',
+        },
+        kind: {
+          type: 'string',
+          enum: ['validation', 'permission', 'caliber', 'degrade', 'data', 'business', 'other'],
+          description: 'What kind of rule this is.',
+        },
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+      },
+      required: ['method', 'path', 'decision', 'title', 'statement', 'kind'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          profile_id: { type: 'string' },
+          method: { type: 'string' },
+          path: { type: 'string' },
+          status: { type: 'string' },
+          rule_id: { type: 'string' },
+          rule_title: { type: 'string' },
+          evidence: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                file: { type: 'string' },
+                line: { type: 'number' },
+              },
+              required: ['file', 'line'],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: [
+          'profile_id',
+          'method',
+          'path',
+          'status',
+          'rule_id',
+          'rule_title',
+          'evidence',
+          'warnings',
+        ],
+      },
+      render: (_args, value) => {
+        const row = value as {
+          method: string
+          path: string
+          status: string
+          rule_id: string
+          rule_title: string
+          evidence: Array<{ file: string; line: number }>
+          warnings: string[]
+        }
+        const warnings = row.warnings.length ? `\nWarnings:\n- ${row.warnings.join('\n- ')}` : ''
+        return [
+          {
+            type: 'text',
+            text:
+              `已沉淀规则 ${row.rule_title} (${row.rule_id})\n` +
+              `  ${row.method} ${row.path} — ${row.status}\n` +
+              `  ${row.evidence.map((point) => `${point.file}:${point.line}`).join(', ')}` +
+              warnings,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const method = str(input.method).trim().toUpperCase()
+      const path = str(input.path).trim()
+      const decision = str(input.decision).trim()
+      const title = str(input.title).trim()
+      const statement = str(input.statement).trim()
+      const kind = str(input.kind).trim()
+      if (!method) throw new Error('business_confirm requires method')
+      if (!path) throw new Error('business_confirm requires path')
+      if (!decision) throw new Error('business_confirm requires decision (file:line)')
+      if (!title) throw new Error('business_confirm requires title')
+      if (!statement) {
+        throw new Error('business_confirm requires a statement: a rule must say what it means')
+      }
+
+      const { root } = resolveRoot(context, str(input.project_root))
+      const result = confirmTerm(context.store, {
+        method,
+        path,
+        decision,
+        title,
+        statement,
+        kind: kind as never,
+        projectRoot: root,
+      })
+      return {
+        profile_id: result.profileId,
+        method,
+        path,
+        status: 'confirmed',
+        rule_id: result.rule.id,
+        rule_title: result.rule.title,
+        evidence: result.rule.evidence.map((point) => ({
+          file: point.file,
+          line: point.line,
+        })),
+        warnings: result.warnings,
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Confirm business rule',
+      kind: 'other',
+      rawInput: str((args as { title?: string })?.title),
+    }),
+  }
+
+  const bind: ToolDefinition = {
+    name: 'business_bind',
+    description:
+      'Record one relation that the code alone cannot show: the place where the ' +
+      'product is assembled by data instead of by code. The code says "read the ' +
+      'configuration, then run every rule it names"; which rules that is lives ' +
+      'in a table, a file or a service — a fact only a runtime can supply. Use ' +
+      'this tool after you have queried that data (or asked a person): name the ' +
+      'site in code, the data that decides, the implementations the site may ' +
+      'hand the control to, and the evidence behind the claim. The graph then ' +
+      'connects the entry that writes the data to the entry that reads it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        method: {
+          type: 'string',
+          description: 'HTTP method of the entry the relation belongs to. Optional.',
+        },
+        path: {
+          type: 'string',
+          description: 'Route path of the entry the relation belongs to. Optional.',
+        },
+        mode: {
+          type: 'string',
+          enum: ['dispatch', 'read', 'write'],
+          description:
+            'What the site does with the data. `dispatch` (default) means the ' +
+            'site hands the control to one of several implementations; `read` ' +
+            'and `write` mean the data is read or written there.',
+        },
+        site_file: {
+          type: 'string',
+          description:
+            'Repository-relative path of the file where the relation happens, ' +
+            'e.g. `backend/app/factors/registry.py`.',
+        },
+        site_line: {
+          type: 'number',
+          description: '1-based line of the site inside the file.',
+        },
+        site_symbol: {
+          type: 'string',
+          description: 'Name of the function around the site, when it is known.',
+        },
+        source_kind: {
+          type: 'string',
+          enum: ['table', 'file', 'config', 'api', 'human'],
+          description:
+            'What kind of thing holds the data: a database table, a file, a ' +
+            'configuration entry, another service, or a person.',
+        },
+        source_name: {
+          type: 'string',
+          description:
+            'Name of the table, file, configuration entry or service — the ' +
+            'thing the site reads. This is what connects two entries.',
+        },
+        source_detail: {
+          type: 'string',
+          description: 'What the source holds, in the product’s language.',
+        },
+        targets: {
+          type: 'array',
+          description:
+            'The implementations the site may end up in. Empty when the site ' +
+            'only reads the data.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              file: { type: 'string' },
+              line: { type: 'number' },
+              symbol: { type: 'string' },
+              label: { type: 'string' },
+            },
+            required: ['file'],
+          },
+        },
+        evidence: {
+          type: 'array',
+          description:
+            'How we know. A binding without evidence stays a guess, so this ' +
+            'should say what was run or what was said.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: {
+                type: 'string',
+                enum: ['query', 'human', 'doc', 'inference'],
+              },
+              detail: { type: 'string' },
+            },
+            required: ['kind', 'detail'],
+          },
+        },
+        status: {
+          type: 'string',
+          enum: ['candidate', 'confirmed'],
+          description:
+            '`candidate` (default) until a person has confirmed the fact.',
+        },
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+      },
+      required: ['site_file', 'source_name'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          binding_id: { type: 'string' },
+          method: { type: 'string' },
+          path: { type: 'string' },
+          mode: { type: 'string' },
+          status: { type: 'string' },
+          site: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              file: { type: 'string' },
+              line: { type: 'number' },
+              symbol: { type: 'string' },
+            },
+            required: ['file'],
+          },
+          source: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { type: 'string' },
+              name: { type: 'string' },
+              detail: { type: 'string' },
+            },
+            required: ['kind', 'name'],
+          },
+          targets: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                file: { type: 'string' },
+                line: { type: 'number' },
+                symbol: { type: 'string' },
+                label: { type: 'string' },
+              },
+              required: ['file'],
+            },
+          },
+          entry_known: { type: 'boolean' },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: [
+          'binding_id',
+          'method',
+          'path',
+          'mode',
+          'status',
+          'site',
+          'source',
+          'targets',
+          'entry_known',
+          'warnings',
+        ],
+      },
+      render: (_args, value) => {
+        const row = value as {
+          method: string
+          path: string
+          mode: string
+          status: string
+          site: { file: string; line?: number }
+          source: { kind: string; name: string }
+          targets: Array<{ file: string; line?: number }>
+          entry_known: boolean
+          warnings: string[]
+        }
+        const warnings = row.warnings.length ? `\nWarnings:\n- ${row.warnings.join('\n- ')}` : ''
+        const entry = `${row.method || '-'} ${row.path || '-'}`.trim()
+        return [
+          {
+            type: 'text',
+            text:
+              `已记录运行时绑定 ${row.source.kind} ${row.source.name}\n` +
+              `  入口: ${entry} — ${row.mode}, ${row.status}\n` +
+              `  站点: ${row.site.file}:${row.site.line ?? 0}\n` +
+              `  实现: ${row.targets.map((target) => `${target.file}:${target.line ?? 0}`).join(', ') || '(none yet)'}` +
+              warnings,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const siteFile = str(input.site_file).trim()
+      const sourceName = str(input.source_name).trim()
+      if (!siteFile) throw new Error('business_bind requires site_file')
+      if (!sourceName) throw new Error('business_bind requires source_name')
+
+      const targets = Array.isArray(input.targets)
+        ? (input.targets as Array<Record<string, unknown>>).map((target) => ({
+            file: str(target.file).trim(),
+            line: num(target.line) ?? 0,
+            ...(trimmed(target.symbol) ? { symbol: trimmed(target.symbol) } : {}),
+            ...(trimmed(target.label) ? { label: trimmed(target.label) } : {}),
+          }))
+        : []
+      const evidence = Array.isArray(input.evidence)
+        ? (input.evidence as Array<Record<string, unknown>>).map((item) => ({
+            kind: (str(item.kind).trim() || 'query') as never,
+            detail: str(item.detail).trim(),
+            at: new Date().toISOString(),
+          }))
+        : []
+
+      const { root } = resolveRoot(context, str(input.project_root))
+      const result = context.service.bind(root, {
+        method: trimmed(input.method),
+        path: trimmed(input.path),
+        mode: (trimmed(input.mode) ?? 'dispatch') as never,
+        site: {
+          file: siteFile,
+          line: num(input.site_line) ?? 0,
+          symbol: trimmed(input.site_symbol),
+        },
+        source: {
+          kind: (trimmed(input.source_kind) ?? 'table') as never,
+          name: sourceName,
+          detail: trimmed(input.source_detail),
+        },
+        targets,
+        evidence,
+        status: (trimmed(input.status) ?? 'candidate') as 'candidate' | 'confirmed',
+      })
+
+      return {
+        binding_id: result.binding.id,
+        method: result.binding.method,
+        path: result.binding.path,
+        mode: result.binding.mode,
+        status: result.binding.status,
+        site: {
+          file: result.binding.site.file,
+          line: result.binding.site.line,
+          ...(result.binding.site.symbol ? { symbol: result.binding.site.symbol } : {}),
+        },
+        source: {
+          kind: result.binding.source.kind,
+          name: result.binding.source.name,
+          ...(result.binding.source.detail ? { detail: result.binding.source.detail } : {}),
+        },
+        targets: result.binding.targets.map((target) => ({
+          file: target.file,
+          line: target.line,
+          ...(target.symbol ? { symbol: target.symbol } : {}),
+          ...(target.label ? { label: target.label } : {}),
+        })),
+        entry_known: result.entryKnown,
+        warnings: result.warnings,
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Bind runtime relation',
+      kind: 'other',
+      rawInput: str((args as { source_name?: string })?.source_name),
+    }),
+  }
+
+  const review: ToolDefinition = {
+    name: 'business_review',
+    description:
+      'Review a whole round of decision points in one call. Every point is ' +
+      'either confirmed (it carries a business rule — give the rule a title, ' +
+      'a statement and a kind) or dismissed (somebody looked at that line ' +
+      'and found no product knowledge in it — say why). Confirming writes a ' +
+      'rule anchored at the code; dismissing remembers the line, so the next ' +
+      'round does not raise it again as if it were new. A wrong point does ' +
+      'not stop the round: it comes back with the reason.',
+    parameters: {
+      type: 'object',
+      properties: {
+        method: { type: 'string', description: 'HTTP method of the entry.' },
+        path: { type: 'string', description: 'Route path of the entry.' },
+        items: {
+          type: 'array',
+          description: 'The points to review.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              decision: {
+                type: 'string',
+                description: 'The decision point, as `file:line`.',
+              },
+              action: {
+                type: 'string',
+                enum: ['confirm', 'dismiss'],
+                description:
+                  '`confirm` writes a rule; `dismiss` says the line holds no ' +
+                  'product knowledge.',
+              },
+              title: { type: 'string', description: 'Short name of the rule. Needed for confirm.' },
+              statement: {
+                type: 'string',
+                description: 'The rule itself, in the product’s language. Needed for confirm.',
+              },
+              kind: {
+                type: 'string',
+                enum: ['validation', 'permission', 'caliber', 'degrade', 'data', 'business', 'other'],
+                description: 'What kind of rule this is. Needed for confirm.',
+              },
+              rule_id: {
+                type: 'string',
+                description: 'Replace this rule when it already exists.',
+              },
+              reason: {
+                type: 'string',
+                description: 'Why the point is dismissed.',
+              },
+            },
+            required: ['decision', 'action'],
+          },
+        },
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+      },
+      required: ['method', 'path', 'items'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          profile_id: { type: 'string' },
+          method: { type: 'string' },
+          path: { type: 'string' },
+          confirmed: { type: 'number' },
+          dismissed: { type: 'number' },
+          failed: { type: 'number' },
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                decision: { type: 'string' },
+                action: { type: 'string' },
+                ok: { type: 'boolean' },
+                rule_id: { type: 'string' },
+                rule_title: { type: 'string' },
+                reason: { type: 'string' },
+                error: { type: 'string' },
+              },
+              required: ['decision', 'action', 'ok'],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: [
+          'profile_id',
+          'method',
+          'path',
+          'confirmed',
+          'dismissed',
+          'failed',
+          'items',
+          'warnings',
+        ],
+      },
+      render: (_args, value) => {
+        const row = value as {
+          method: string
+          path: string
+          confirmed: number
+          dismissed: number
+          failed: number
+          items: Array<{ decision: string; ok: boolean; error?: string }>
+          warnings: string[]
+        }
+        const lines = row.items
+          .map((item) =>
+            item.ok
+              ? `  ✓ ${item.decision}`
+              : `  ✗ ${item.decision} — ${item.error ?? 'failed'}`,
+          )
+          .join('\n')
+        const warnings = row.warnings.length ? `\nWarnings:\n- ${row.warnings.join('\n- ')}` : ''
+        return [
+          {
+            type: 'text',
+            text:
+              `已评审 ${row.method} ${row.path}\n` +
+              `  ${row.confirmed} 条规则，${row.dismissed} 条已否决，${row.failed} 条失败` +
+              (lines ? `\n${lines}` : '') +
+              warnings,
+          },
+        ]
+      },
+    },
+    async execute(args, exec) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const method = str(input.method).trim().toUpperCase()
+      const path = str(input.path).trim()
+      if (!method) throw new Error('business_review requires method')
+      if (!path) throw new Error('business_review requires path')
+      if (!Array.isArray(input.items) || input.items.length === 0) {
+        throw new Error('business_review requires items: the points to review')
+      }
+
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const items = (input.items as Array<Record<string, unknown>>).map((item) => ({
+        decision: str(item.decision).trim(),
+        action: str(item.action).trim() as 'confirm' | 'dismiss',
+        ...(trimmed(item.title) ? { title: trimmed(item.title) } : {}),
+        ...(trimmed(item.statement) ? { statement: trimmed(item.statement) } : {}),
+        ...(trimmed(item.kind) ? { kind: trimmed(item.kind) as never } : {}),
+        ...(trimmed(item.rule_id ?? item.ruleId)
+          ? { ruleId: trimmed(item.rule_id ?? item.ruleId) }
+          : {}),
+        ...(trimmed(item.reason) ? { reason: trimmed(item.reason) } : {}),
+      }))
+
+      const result = context.service.review(root, {
+        method,
+        path,
+        items,
+        projectRoot: root,
+        actor: callerAgent(exec),
+      })
+
+      return {
+        profile_id: result.profileId,
+        method: result.method,
+        path: result.path,
+        confirmed: result.confirmed,
+        dismissed: result.dismissed,
+        failed: result.failed,
+        items: result.items.map((item) => ({
+          decision: item.decision,
+          action: item.action,
+          ok: item.ok,
+          ...(item.ruleId === undefined ? {} : { rule_id: item.ruleId }),
+          ...(item.ruleTitle === undefined ? {} : { rule_title: item.ruleTitle }),
+          ...(item.reason === undefined ? {} : { reason: item.reason }),
+          ...(item.error === undefined ? {} : { error: item.error }),
+        })),
+        warnings: [
+          ...(guessed ? [`the repository was guessed: ${root}`] : []),
+          ...result.warnings,
+        ],
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Review decision points',
+      kind: 'other',
+      rawInput: str((args as { path?: string })?.path),
+    }),
+  }
+
+  const coverage: ToolDefinition = {
+    name: 'business_coverage',
+    description:
+      'Map what the team knows about the product, and what it does not. ' +
+      'This is not code coverage: it is the map of a handover — which routes ' +
+      'nobody has looked at, which ones carry no business rule, and which ' +
+      'places where the code decides something have not been judged yet. Use ' +
+      'it to decide where to go next, and to see what a finished round of ' +
+      'reviewing left behind.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        limit: {
+          type: 'number',
+          description: 'How many rows to return (default 200).',
+        },
+        include_blank: {
+          type: 'boolean',
+          description:
+            'Include routes nobody analysed (default true). A blank row is an ' +
+            'instruction to go and look.',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          dimensions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                key: { type: 'string' },
+                label: { type: 'string' },
+                hint: { type: 'string' },
+                covered: { type: 'number' },
+                total: { type: 'number' },
+                ratio: { type: 'number' },
+              },
+              required: ['key', 'label', 'hint', 'covered', 'total', 'ratio'],
+            },
+          },
+          rows: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                method: { type: 'string' },
+                path: { type: 'string' },
+                title: { type: 'string' },
+                state: { type: 'string' },
+                rules: { type: 'number' },
+                decisions: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    total: { type: 'number' },
+                    confirmed: { type: 'number' },
+                    dismissed: { type: 'number' },
+                    unreviewed: { type: 'number' },
+                  },
+                  required: ['total', 'confirmed', 'dismissed', 'unreviewed'],
+                },
+                sources: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    total: { type: 'number' },
+                    confirmed: { type: 'number' },
+                  },
+                  required: ['total', 'confirmed'],
+                },
+                has_capability: { type: 'boolean' },
+                gaps: { type: 'array', items: { type: 'string' } },
+              },
+              required: [
+                'method',
+                'path',
+                'title',
+                'state',
+                'rules',
+                'decisions',
+                'sources',
+                'has_capability',
+                'gaps',
+              ],
+            },
+          },
+          totals: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              entries: { type: 'number' },
+              confirmed_entries: { type: 'number' },
+              rules: { type: 'number' },
+              decisions: { type: 'number' },
+              reviewed_decisions: { type: 'number' },
+              dismissed_decisions: { type: 'number' },
+              bindings: { type: 'number' },
+              confirmed_bindings: { type: 'number' },
+            },
+            required: [
+              'entries',
+              'confirmed_entries',
+              'rules',
+              'decisions',
+              'reviewed_decisions',
+              'dismissed_decisions',
+              'bindings',
+              'confirmed_bindings',
+            ],
+          },
+          warnings: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                code: { type: 'string' },
+                text: { type: 'string' },
+                values: { type: 'object', additionalProperties: true },
+              },
+              required: ['code', 'text'],
+            },
+          },
+        },
+        required: ['project', 'dimensions', 'rows', 'totals', 'warnings'],
+      },
+      render: (_args, value) => {
+        const row = value as {
+          project: { name: string }
+          dimensions: Array<{ label: string; covered: number; total: number; ratio: number }>
+          totals: { entries: number; rules: number; reviewed_decisions: number }
+          warnings: Array<{ text: string }>
+        }
+        const dimensions = row.dimensions
+          .map(
+            (dimension) =>
+              `  ${dimension.label} ${dimension.covered}/${dimension.total} (${Math.round(
+                dimension.ratio * 100,
+              )}%)`,
+          )
+          .join('\n')
+        const warnings = row.warnings.length
+          ? `\nWarnings:\n- ${row.warnings.map((warning) => warning.text).join('\n- ')}`
+          : ''
+        return [
+          {
+            type: 'text',
+            text:
+              `${row.project.name} — 知识覆盖率\n${dimensions}\n` +
+              `  入口 ${row.totals.entries}，规则 ${row.totals.rules}，` +
+              `已评审决策 ${row.totals.reviewed_decisions}` +
+              warnings,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const map = await context.service.coverage(root, {
+        limit: num(input.limit) ?? 200,
+        includeBlank: input.include_blank !== false,
+      })
+
+      return {
+        project: {
+          id: map.project.id,
+          name: map.project.name,
+          root_path: map.project.rootPath,
+        },
+        dimensions: map.dimensions.map((dimension) => ({
+          key: dimension.key,
+          label: dimension.label,
+          hint: dimension.hint,
+          covered: dimension.covered,
+          total: dimension.total,
+          ratio: dimension.ratio,
+        })),
+        rows: map.rows.map((row) => ({
+          method: row.method,
+          path: row.path,
+          title: row.title,
+          state: row.state,
+          rules: row.rules,
+          decisions: {
+            total: row.decisions.total,
+            confirmed: row.decisions.confirmed,
+            dismissed: row.decisions.dismissed,
+            unreviewed: row.decisions.unreviewed,
+          },
+          sources: {
+            total: row.sources.total,
+            confirmed: row.sources.confirmed,
+          },
+          has_capability: row.hasCapability,
+          gaps: row.gaps,
+        })),
+        totals: {
+          entries: map.totals.entries,
+          confirmed_entries: map.totals.confirmedEntries,
+          rules: map.totals.rules,
+          decisions: map.totals.decisions,
+          reviewed_decisions: map.totals.reviewedDecisions,
+          dismissed_decisions: map.totals.dismissedDecisions,
+          bindings: map.totals.bindings,
+          confirmed_bindings: map.totals.confirmedBindings,
+        },
+        warnings: [
+          ...(guessed
+            ? [
+                {
+                  code: 'repository-guessed',
+                  text: `the repository was guessed: ${root}`,
+                  values: { root },
+                },
+              ]
+            : []),
+          ...map.warnings.map((warning) => ({
+            code: warning.code,
+            text: warning.text,
+            ...(warning.values === undefined ? {} : { values: warning.values }),
+          })),
+        ],
+      }
+    },
+    presentCall: () => ({
+      card: 'generic',
+      title: 'Read knowledge coverage',
+      kind: 'other',
+      rawInput: '',
+    }),
+  }
+
+  const graph: ToolDefinition = {
+    name: 'business_graph',
+    description:
+      'Return the business graph of a project as nodes and edges: ' +
+      'capabilities, entries, rules, the code decisions that carry them and ' +
+      'the symbols in between. Use it to see the shape of a product before ' +
+      'diving into one entry.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        limit: {
+          type: 'number',
+          description: 'How many entries to include (default 200).',
+        },
+        include_chain: {
+          type: 'boolean',
+          description: 'Include the call chain of every entry (default false).',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          stats: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              nodes: { type: 'number' },
+              edges: { type: 'number' },
+              confirmed: { type: 'number' },
+              candidate: { type: 'number' },
+              capabilities: { type: 'number' },
+            },
+            required: ['nodes', 'edges', 'confirmed', 'candidate', 'capabilities'],
+          },
+          nodes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string' },
+                kind: { type: 'string' },
+                label: { type: 'string' },
+                file: { type: 'string' },
+                line: { type: 'number' },
+                status: { type: 'string' },
+                detail: { type: 'string' },
+                attrs: {
+                  type: 'object',
+                  description:
+                    'Extra facts about the node: the evidence behind a rule, the ' +
+                    'data a binding reads, how many routes share a file.',
+                  additionalProperties: true,
+                },
+              },
+              required: ['id', 'kind', 'label'],
+            },
+          },
+          edges: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string' },
+                from: { type: 'string' },
+                to: { type: 'string' },
+                kind: { type: 'string' },
+              },
+              required: ['id', 'from', 'to', 'kind'],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+          core_version: {
+            type: 'string',
+            description: 'The version of the business-graph core that drew this.',
+          },
+        },
+        required: ['project', 'stats', 'nodes', 'edges', 'warnings', 'core_version'],
+      },
+      render: (_args, value) => {
+        const row = value as {
+          project: { name: string; root_path: string }
+          stats: { nodes: number; edges: number; confirmed: number; capabilities: number }
+          warnings: string[]
+          core_version: string
+        }
+        const warnings = row.warnings.length ? `\nWarnings:\n- ${row.warnings.join('\n- ')}` : ''
+        return [
+          {
+            type: 'text',
+            text:
+              `${row.project.name} — ${row.stats.nodes} node(s), ${row.stats.edges} edge(s), ` +
+              `${row.stats.confirmed} confirmed, ${row.stats.capabilities} capability/ies ` +
+              `(core ${row.core_version})\n` +
+              row.project.root_path +
+              warnings,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const result = buildGraph(context.store, {
+        projectRoot: root,
+        limit: num(input.limit) ?? 200,
+        includeChain: bool(input.include_chain),
+      })
+      return {
+        project: {
+          id: result.graph.project.id,
+          name: result.graph.project.name,
+          root_path: result.graph.project.rootPath,
+        },
+        stats: result.graph.stats,
+        nodes: result.graph.nodes.map((node) => ({
+          id: node.id,
+          kind: node.kind,
+          label: node.label,
+          ...(node.file === undefined ? {} : { file: node.file }),
+          ...(node.line === undefined ? {} : { line: node.line }),
+          ...(node.status === undefined ? {} : { status: node.status }),
+          ...(node.detail === undefined ? {} : { detail: node.detail }),
+          ...(node.attrs === undefined
+            ? {}
+            : {
+                attrs: Object.fromEntries(
+                  Object.entries(node.attrs).map(([key, value]) => [key, String(value)]),
+                ),
+              }),
+        })),
+        edges: result.graph.edges.map((edge) => ({
+          id: edge.id,
+          from: edge.from,
+          to: edge.to,
+          kind: edge.kind,
+        })),
+        warnings: [...(guessed ? [`the repository was guessed: ${root}`] : []), ...result.warnings],
+        // Which engine drew this picture: the plugin embeds the core, and a
+        // bug report that does not name it cannot be reproduced.
+        core_version: CORE_VERSION,
+      }
+    },
+    presentCall: () => ({
+      card: 'generic',
+      title: 'Read business graph',
+      kind: 'other',
+      rawInput: '',
+    }),
+  }
+
+  const disposers: (() => void)[] = []
+  try {
+    disposers.push(ctx.tools.register(catalog))
+    disposers.push(ctx.tools.register(analyze))
+    disposers.push(ctx.tools.register(resolve))
+    disposers.push(ctx.tools.register(paths))
+    disposers.push(ctx.tools.register(confirm))
+    disposers.push(ctx.tools.register(bind))
+    disposers.push(ctx.tools.register(review))
+    disposers.push(ctx.tools.register(coverage))
+    disposers.push(ctx.tools.register(graph))
+  } catch (error) {
+    for (const dispose of disposers.reverse()) {
+      try {
+        dispose()
+      } catch {
+        // Nothing else can be done about a failing disposer.
+      }
+    }
+    throw error
+  }
+
+  return () => {
+    for (const dispose of disposers.reverse()) {
+      try {
+        dispose()
+      } catch {
+        // A tool that cannot be unregistered must not stop the others.
+      }
+    }
+    disposers.length = 0
+  }
+}

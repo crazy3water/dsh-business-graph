@@ -1,0 +1,9 @@
+# The published plugin carries the built halves (lib + client), the locale
+# files, the docs and the bundle patch. Sources stay in the repository.
+src/
+test/
+scripts/
+tsconfig.json
+.gitignore
+*.tsbuildinfo
+*.log

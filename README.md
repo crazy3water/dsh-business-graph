@@ -1,0 +1,327 @@
+# Business Graph
+
+> Give the agent a sentence in the product's own language — "alerts are shown by strategy
+> convention" — and it comes back with the entries that sentence touches, the branches that decide,
+> and the rules someone already confirmed, every one of them anchored at `file:line`.
+
+## What it solves
+
+A requirement says "the quota cap is 10,000". That rule lives in a branch of a service file, next to
+three technical checks. Another requirement says "alerts are shown by strategy convention", and
+that one lives in a different repository.
+
+The binding between **business meaning and code implementation** usually lives in the heads of a
+few people, or in comments without context.
+
+Business Graph makes that binding explicit, and every rule carries `file:line` evidence:
+
+- **The product entry is the anchor.** An entry is an HTTP route the product exposes
+  (`GET /api/alerts`); you do not have to know which function is "the business logic" before you
+  start.
+- **The call chain is real.** It comes from the CodeGraph index, not from the model's guess, and it
+  carries file, line and role (handler / service / repository / util).
+- **Decision points are candidates, not verdicts.** Every branch that could carry business meaning
+  (`if`, `switch case`, ternaries) is listed with its file and line, ranked by importance. Deciding
+  which one is a rule is the work of a human, or of an agent that has read the line — the tool does
+  not decide.
+- **What gets stored is evidence.** A confirmed rule is stored together with the code location it
+  was read from, so the next assessment reads it instead of re-reading the code and guessing again.
+- **Some products are assembled by data, not by code.** "The rules live in a table; the code only
+  has the implementations; the main flow reads the configuration and loops over the rules it
+  names" is a real shape, and no static analyser can see it — the analyser does not have the data.
+  Business Graph has a place for exactly that relation: the **runtime binding**. An agent with a
+  database connection (or a person who knows the product) supplies the missing fact, and the graph
+  draws the path through it.
+
+## The wedge today: product knowledge handover
+
+This tool chases one scenario for now: **product knowledge handover** — when a product changes
+hands, or is handed to an AI to keep building, the team needs to know, in bounded time, "what the
+business rules of this product are, which line of code each one sits on, and which ones nobody
+knows yet".
+
+Requirement assessment, impact analysis and requirement documents are branches that grow out of
+this scenario. They are not the main battleground.
+
+### How to tell whether it is working: three metrics
+
+The tool cannot tell you whether it is worth anything, so these three numbers have to be written
+down by hand:
+
+| Metric | How it is measured | What counts as working |
+| --- | --- | --- |
+| **A. Repeat-question rate** | How many times a month the team asks "what business rules does this change touch / where does this convention live" | ≥ 10 times a month: the tax of repeated archaeology is heavy enough for the tool to save time |
+| **B. Time to first change** | The hours a newcomer (or a fresh AI session) spends on their first pull request | From "a few weeks" to "a few days" |
+| **C. Assessment rework rate** | The assessment says "this touches N places"; the work actually lands in M | M is clearly below N: the assessment can be trusted |
+
+How to use them: **measure the baseline first** (two weeks, write down A, B and C) → **run three
+real handover tasks** (hand a real piece of the business to a fresh session or a newcomer, and watch
+where it gets stuck) → **measure again**. If none of the three moved, the tool is not earning its
+keep on this project: stop adding features and change the question.
+
+## Why this is not another wheel
+
+| Existing tool | What it does | What is missing |
+| --- | --- | --- |
+| CodeGraph | Static symbol graph: functions, calls, impact, routes | No notion of a business rule; forgets what a human confirmed |
+| Coverage (JaCoCo and friends) | Which lines ran | Does not say which line *is* a convention, and does not persist across repos and releases |
+| Plain RAG / document search | Retrieves text fragments | Retrieved fragments have no hard binding to the code they describe |
+| AI code-analysis plugins | One-off answers | Answers are not kept, so the next assessment starts from zero |
+
+Business Graph does not reimplement CodeGraph. It uses CodeGraph as the foundation and adds a
+layer of persistent **business semantics ↔ code location** on top. CodeGraph answers "how is the
+code wired together"; Business Graph answers "which of those wires is a business rule, and has
+someone confirmed it".
+
+## The core and the plugin
+
+There are two packages, and the split matters.
+
+| | `business-graph` (core) | `dsh-business-graph` (plugin) |
+| --- | --- | --- |
+| What it is | A standalone Node/TypeScript library and CLI. It owns the graph model, the SQLite store, the CodeGraph adapter and the query layer. | The DSH integration: it opens the core's database, registers nine agent tools and fifteen IPC routes, and ships a sidebar panel that draws the graph. |
+| How you use it | `business-graph` in a shell, or a plain `index.html` export you open from disk. No harness needed. | Inside a DSH profile: ask the agent in the conversation, or open the "业务图谱" tab in the sidebar. |
+| Where it lives | The `business-graph` npm package, installed on its own. | This repository. |
+
+The plugin is thin on purpose: it bundles the core into `lib/index.js` at build time, so the installed
+plugin pulls in no npm dependency of its own. The core is what makes an AI able to read a business
+path; the plugin is one of three surfaces onto it — the other two being the command line and the
+exported HTML. If all you need is the graph, install the core and leave the plugin alone.
+
+Because the core is embedded, the plugin has to say **which core it carries**: a bug report that
+does not name the engine cannot be reproduced. The build reads the core's `package.json` and writes
+the version into the artifact; the plugin reports it in the `state` route (`core_version`,
+`plugin_version`), in the `business_graph` tool output (`core_version`) and in the panel's toolbar.
+The core's own plan for what each version is for lives in
+[`business-graph/ROADMAP.md`](../business-graph/ROADMAP.md).
+
+## Install
+
+```bash
+# 1. the plugin
+dsh plugin install dsh-business-graph
+
+# 2. the foundation: CodeGraph CLI
+npm i -g @colbycode/codegraph
+
+# 3. index the repository you want to analyse (run inside it)
+cd /path/to/your-repo && codegraph init
+
+# optional: the core CLI on its own (the plugin already bundles it)
+npm i -g business-graph
+```
+
+For local development, link the plugin into your profile:
+
+```json
+// ~/.dsh/profiles/web/package.json
+{
+  "dependencies": {
+    "dsh-business-graph": "link:/path/to/dsh-business-graph"
+  },
+  "dsh": { "profile": { "bundles": ["dsh-business-graph"] } }
+}
+```
+
+After installation the shell shows a "业务图谱" tab in the right sidebar and a "打开业务图谱"
+button in the title bar.
+
+## Use
+
+### In the conversation (recommended)
+
+The plugin gives the agent nine tools:
+
+| Tool | Purpose |
+| --- | --- |
+| `business_catalog` | Which entries this project exposes, ordered by the signals that show which ones matter (test files that depend on it, sibling routes in the same file, dependent symbols, commits in the last 90 days) |
+| `business_analyze` | Analyse one entry: the real call chain, and every decision point on it with `file:line`; **the analysis is remembered in the knowledge base** (chain and branches are stored, existing rules are left alone) |
+| `business_resolve` | Resolve a business term ("额度上限") into the entries, rules and code places it refers to |
+| `business_paths` | **The requirement-assessment tool**: what a change on that term would touch — known rules, uncovered decision points, knowledge gaps and a rough effort level |
+| `business_confirm` | Write one business rule into the graph, anchored at a `file:line` the analysis reported; **a rule without evidence is refused** |
+| `business_bind` | **Record a relation the code cannot show**: the place where the product is assembled by data — the site in code, the data that decides, the implementations it may hand the control to, and the evidence |
+| `business_review` | **Judge a whole round at once**: which decision points carry a rule and which are plumbing, written down in one call. A confirmed point becomes a rule; a dismissed point is remembered as *looked at and not product knowledge*, so it is not raised again |
+| `business_coverage` | **The knowledge coverage map**: five dimensions (entry, capability, rules, decisions, sources) and one row per entry, worst-known first — what the team knows and what is still dark |
+| `business_graph` | The whole graph as nodes and edges: capabilities, entries, rules, the code decisions that carry them, and the symbols in between |
+
+A typical exchange:
+
+> User: we are changing the alert display convention. What does that touch?
+>
+> Agent: (calls `business_paths('预警口径')`) The term resolves to one entry, `GET /api/alerts`
+> (`backend/app/api/alerts.py:19`), whose chain runs through `alert_store.list_recent` — 6 files,
+> 4 symbols. Two decision points on that chain have no rule yet: `alerts.py:112` checks whether the
+> source is a strategy and `alert_store.py:81` picks the display tier. The rule "strategy alerts
+> carry no change percentage" is already confirmed at `alerts.py:113`.
+>
+> User: remember that a strategy alert never shows the change percentage.
+>
+> Agent: (calls `business_confirm` with the rule and its `alerts.py:113` evidence)
+
+Later, when someone asks why a strategy alert has no change percentage, the agent calls
+`business_paths` first and answers from the confirmed rule instead of re-reading the file.
+
+The graph is not filled in by hand, it grows out of the analysis: every `business_analyze` puts
+that entry's call chain and branches into the knowledge base. The agent then recognises which
+branch is the business convention and pins it with `business_confirm`. What nobody has recognised
+yet stays a candidate, waiting in the graph.
+
+### When the decision is in the data, not in the code
+
+There is one shape of product the static analyser cannot follow on its own:
+
+```python
+# backend/app/strategy/monitor.py
+for rule in rules:                       # the rules come from the database…
+    rtype = rule.get("type", "signal")   # …and the type picks the implementation
+    if rtype == "strategy":
+        result = self._match_strategy(rule)
+    elif rtype == "ladder":
+        result = self._evaluate_ladder(rule)
+    ...
+```
+
+The code says "read the configuration, then run every rule it names". *Which* rules that is, and
+what type each one has, lives in a table, a file or a service — a fact that only a runtime can
+supply. So the plugin has a second kind of knowledge, next to the rules:
+
+| | A confirmed rule | A runtime binding |
+| --- | --- | --- |
+| Says | "this line **is** the business convention" | "this line **takes its behaviour** from that data" |
+| Anchored at | a `file:line` of a decision point | a `file:line` of the site, plus the data it reads |
+| Evidence | the code line it was read from | a query result, a document, or a person's answer |
+| Drawn as | a rule node on the entry | a `resource` node with the entry that writes it, the entry that reads it, and the implementations it dispatches to |
+
+`business_bind` records one of these. The agent calls it **after** it has the data — it queries
+the database, reads the configuration file, or asks a person — and then states the relation:
+
+> Agent: the table `monitor_rules` holds 12 rules; 4 have `type = ladder`, 8 have
+> `type = signal`. The code at `backend/app/strategy/monitor.py:1092` picks the implementation
+> from `rule["type"]`, so those rules reach `_evaluate_ladder` and `_match_conditions`.
+>
+> Agent: (calls `business_bind` with the site at `monitor.py:1092`, the data
+> `user_data/monitor_rules`, and the four implementations)
+
+After that the graph draws the path a static analyser could not:
+
+```
+GET /api/monitor-rules ──reads──▶ user_data/monitor_rules ──writes──▶ POST /api/monitor-rules
+        │                                  │
+        └──reaches──▶ _evaluate_rule ──dispatches──▶ _match_strategy | _evaluate_ladder | …
+```
+
+The relation stays `candidate` until a human accepts it, and the evidence travels with it — the
+graph always says *why* the claim was made, so a later assessment can check it instead of trusting
+it blindly.
+
+### In the sidebar
+
+- **Left rail**: the entries of the project, with a tick on the ones that carry confirmed rules.
+- **Centre canvas**: the graph itself, drawn by `renderGraphHtml` from the core — the same renderer
+  the command line uses.
+- **Right drawer**: the selected entry's detail — effort, knowledge gaps, confirmed rules with their
+  `file:line`, decision points (covered and uncovered), and the call chain.
+- **Bottom bar**: type the change in the product's language and read its impact.
+- **覆盖率**: the knowledge coverage map, worst-known entry first.
+- **导出**: writes the graph into `<project>/.business-graph`.
+
+### Judging a round of decision points
+
+`business_review` is the handover loop: an agent (or a person) reads the decision points of an
+entry and says, for each one, *this line is a business rule* or *this line is plumbing*. One call
+carries the whole round:
+
+```
+business_review({
+  method: 'POST',
+  path: '/api/credit/apply',
+  items: [
+    { decision: 'app/api/credit.py:34', action: 'confirm',
+      title: '评分低于阈值直接拒绝',
+      statement: '评分低于 600 分的申请不予授信。',
+      kind: 'caliber' },
+    { decision: 'app/api/credit.py:62', action: 'dismiss', reason: '只是重试分支' }
+  ]
+})
+```
+
+A confirmed point becomes a rule with its evidence. A dismissed point is remembered as *looked at,
+and there is no product knowledge in it* — so the next round does not raise the same line again.
+The point that carries a rule cannot be dismissed: the two facts would contradict each other, and
+the tool refuses instead of picking one.
+
+The sidebar does the same thing through a form: the right drawer lists the decision points of the
+selected entry, and each uncovered point gets a **keep** / **dismiss** choice. The chosen judgments
+are sent as one round when **提交评审** is pressed.
+
+## Where the data lives
+
+`~/.business-graph/business-graph.db` — SQLite, in the core's own storage directory rather than a
+DSH state domain, so the tool works without a harness. Overrides: the `BUSINESS_GRAPH_HOME`
+environment variable, the CLI's `--home` flag, and the plugin config's `home` / `databasePath`
+fields.
+
+The plugin config also has `defaultProjectRoot` (the repository the tools use when the caller does
+not name one) and `enabled` — with `enabled: false` the plugin registers nothing at all: no routes,
+no tools, no database.
+
+Inside the database: one profile per (project, method, path), so storing the same entry again
+**updates** it instead of piling up duplicates; every rule has an evidence row; an FTS index backs
+full-text search over the stored knowledge.
+
+## The exported files
+
+The 导出 button in the sidebar writes `index.html` and `graph.json` into `<project>/.business-graph`.
+The command line writes the same two files wherever `--out` points; with `--term <term>` it adds
+the impact report as well.
+
+| File | What it is |
+| --- | --- |
+| `index.html` | A standalone page with the graph in it. Open it from disk; no server, no assets. |
+| `graph.json` | The graph document: version, project, nodes, edges, stats. Read it with your own tooling. |
+| `paths.md` | The change-impact report for one business term, in Markdown (`paths.ndjson` sits beside it). |
+
+## Honest limits
+
+- **This is static analysis.** It tells you "the code decides here", not "this request took that
+  branch". Covering branches needs one payload per branch and a real run — that is the dynamic
+  layer, which this plugin **does not implement**. What a runtime binding does cover is the
+  *shape* of a data-driven assembly: it shows that the data decides, and where the control goes —
+  it does not show that a given request took it.
+- **Decision candidates are noisy.** They are picked by heuristics (`if` / `case` / ternary) with the
+  obvious technical conditions filtered out, but "is this line a business rule" is still a human
+  (or agent) confirmation. That is exactly why the store keeps a confirmed state.
+- **It depends on a CodeGraph index.** The plugin does not build one: the core shells out to the
+  `codegraph` CLI and reads its SQLite index. When the index lags behind the working tree the
+  analysis carries a warning telling you to run `codegraph sync`.
+- **It does not assess a requirement for you.** It grounds the assessment: the agent no longer
+  says "this is probably hard" from memory, it says "this touches `alerts.py:112` and
+  `alert_store.py:81`, and one of them is a convention".
+- **The effort level is arithmetic, not judgement.** `low` / `medium` / `high` is computed from the
+  number of files, symbols, uncovered decisions and known rules.
+- **It cannot know what it does not know.** A rule nobody recorded is simply absent. The **knowledge
+  coverage map** (`business_coverage`) is the answer to that: it counts, per entry, what has been
+  explained and what is still dark — and a row that was never analysed is *blank*, not *empty*,
+  because a blank row is an instruction to go and look. Do not confuse it with code coverage: code
+  coverage asks "which line ran", knowledge coverage asks "which part of the business a person has
+  explained". The first needs the dynamic layer; the second needs a person.
+
+## Development
+
+```bash
+npm install
+npm run build        # esbuild: lib/index.js + client/client.js
+npm run typecheck
+npm test             # build, then node --test
+npm run watch        # rebuild on change
+npm run icon         # redraw assets/icon-180.png
+```
+
+The core lives in a sibling directory and is bundled into the plugin, so build the core first. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the full setup and the release checklist.
+
+The design — the graph model, the layers, the storage layout — is in [docs/DETAIL.md](docs/DETAIL.md).
+
+## License
+
+MIT

@@ -1,0 +1,10 @@
+# Build output and dependencies are not source.
+# No trailing slash: `node_modules` may be a symlink to a shared store.
+node_modules
+lib/
+client/
+*.tsbuildinfo
+
+# Local noise
+*.log
+.DS_Store
