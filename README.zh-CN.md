@@ -65,7 +65,7 @@ CodeGraph 提供「代码怎么连在一起」，业务图谱提供「哪些连�
 
 ```bash
 # 1. 插件本体
-dsh plugin install dsh-business-graph
+dsh plugin --profile web add dsh-business-graph
 
 # 2. 底座：CodeGraph CLI
 npm i -g @colbycode/codegraph
@@ -76,6 +76,13 @@ cd /path/to/your-repo && codegraph init
 # 可选：单独装核心命令行工具（插件已经把它打包进去了）
 npm i -g business-graph
 ```
+
+两个包都在 npm 上（`dsh-business-graph`、`business-graph`），仓库在
+[GitHub](https://github.com/crazy3water/dsh-business-graph)。国内 npm 默认走镜像，新版本通常几分钟内
+跟上——也可以主动让它同步：`curl -X PUT https://registry.npmmirror.com/dsh-business-graph/sync`。
+
+刚发布 24 小时内的版本不会被普通的 `add` 装上（包管理器只取发布满一天的版本）。想立刻试最新的一版，
+就把版本号写上：`dsh plugin --profile web add dsh-business-graph@0.1.0`。
 
 本地开发时可以直接链接到 profile：
 
@@ -249,8 +256,10 @@ npm run watch        # 监听改动重新构建
 npm run icon         # 重画 assets/icon-180.png
 ```
 
-核心包在同级目录，构建时会被打包进插件，所以要先构建核心。完整的开发环境和发版清单见
-[CONTRIBUTING.md](CONTRIBUTING.md)。
+核心包是另一个包（[`business-graph`](https://github.com/crazy3water/business-graph)），构建时会被打包
+进插件，所以插件本身没有运行时依赖。新克隆的仓库会从 npm 装已发布的核��包并据此构建；要改核心本身，
+把它的仓库克隆到旁边，���依赖指到本地（`npm install business-graph@file:../business-graph`），然后先构建
+核心。完整的开发环境和发版清单见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 设计说明（图模型、分层、存储结构）见 [docs/DETAIL.md](docs/DETAIL.md)。
 

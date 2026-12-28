@@ -99,7 +99,7 @@ The core's own plan for what each version is for lives in
 
 ```bash
 # 1. the plugin
-dsh plugin install dsh-business-graph
+dsh plugin --profile web add dsh-business-graph
 
 # 2. the foundation: CodeGraph CLI
 npm i -g @colbycode/codegraph
@@ -110,6 +110,15 @@ cd /path/to/your-repo && codegraph init
 # optional: the core CLI on its own (the plugin already bundles it)
 npm i -g business-graph
 ```
+
+Both packages are on npm (`dsh-business-graph`, `business-graph`) and both are on
+[GitHub](https://github.com/crazy3water/dsh-business-graph). In China the npm mirror is the
+default; it picks a new release up within minutes — ask it to catch up with
+`curl -X PUT https://registry.npmmirror.com/dsh-business-graph/sync`.
+
+A release published in the last 24 hours is not installed by the plain `add` (the package manager
+only takes versions that have been out for a day). To try the newest one straight away, name it:
+`dsh plugin --profile web add dsh-business-graph@0.1.0`.
 
 For local development, link the plugin into your profile:
 
@@ -317,7 +326,11 @@ npm run watch        # rebuild on change
 npm run icon         # redraw assets/icon-180.png
 ```
 
-The core lives in a sibling directory and is bundled into the plugin, so build the core first. See
+The core is a separate package ([`business-graph`](https://github.com/crazy3water/business-graph))
+that this plugin bundles, so the plugin has no runtime dependency of its own. A fresh clone installs
+the published core from npm and builds against it; to work on the core itself, clone its repository
+next to this one and point the dependency at your checkout (`npm install
+business-graph@file:../business-graph`), then build the core first. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for the full setup and the release checklist.
 
 The design — the graph model, the layers, the storage layout — is in [docs/DETAIL.md](docs/DETAIL.md).
