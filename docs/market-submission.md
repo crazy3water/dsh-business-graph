@@ -47,7 +47,39 @@ the registry. See "Later" below for when to add one.
   not a judgement — it only filters out repositories created minutes before
   the pull request.
 - **The `dsh-plugin` topic** must be on the repository. It is set from the
-  repository's own page (or with a GitHub token) and cannot be set from here.
+  repository's own page (or with a GitHub token) and cannot be set from here:
+
+  ```bash
+  # with a token that has the `repo` scope
+  curl -X PUT -H "Authorization: token $GITHUB_TOKEN" \
+       -H "Accept: application/vnd.github+json" \
+       https://api.github.com/repos/crazy3water/dsh-business-graph/topics \
+       -d '{"names":["dsh-plugin","business-graph","knowledge-graph","code-analysis"]}'
+  ```
+
+  The same call on `crazy3water/business-graph` gives the core the same topic.
+  Without a token the page works too: repository → Settings → Topics → add
+  `dsh-plugin`.
+
+## The pre-check, run on this machine
+
+The list's own checks were run against this entry on 2026-12-28, with the
+market repository checked out next to it and the entry copied to
+`data/plugins/crazy3water__dsh-business-graph.yml`:
+
+| Check | Result |
+| --- | --- |
+| `node scripts/generate-readme.mjs` | 17,894 entries regenerated in both locales, the new row in each |
+| `node --test scripts/*.test.mjs` (the seven token-free suites CI runs) | 61 pass, 0 fail |
+| `npx awesome-lint` | 390 warnings and 1 error — **the same counts without the entry**, so the entry adds neither (the one error is the local checkout not being a GitHub repository) |
+| `SKIP_PUBLISH_CHECKS=1 node scripts/build-site.mjs` | exit 0, 17,894 rows × 2 locales |
+
+What cannot be run here is `scripts/check-submission.mjs`, the gate that walks
+the GitHub API: it needs `GITHUB_TOKEN`, and it checks that the repository
+declares a `dsh.bundle` manifest, is not archived and is at least one day old.
+The first two are true and are described above; the third is a date, and it is
+the only thing between this entry and a pull request.
+
 
 ## How to submit
 
@@ -77,13 +109,7 @@ Step 4 is the local pre-check: it runs the same entry validation CI runs and
 exits non-zero when something is wrong, so a filename or URL mistake shows up
 on the machine instead of as a red cross.
 
-The pull request body can be short — the file is the submission:
-
-> Adds `dsh-business-graph`: it turns a code repository into a graph of
-> business rules, each with the file and line it was read from, and lets the
-> agent look them up and see what is still unrecorded. The plugin is
-> published on npm (`dsh-business-graph@0.1.0`) and its `package.json`
-> declares the `dsh.bundle` manifest.
+The pull request itself is described below, under "The pull request".
 
 ## Later
 
@@ -96,7 +122,48 @@ the same branch:
   The marketplace then offers a prebuilt download instead of a build from
   source. Keep the filename version-free if the URL uses `latest/download/`;
   a version in the filename is fine when the tag is pinned, as above.
+
+  The exact bytes of that release are the ones npm serves, so they are
+  already on disk:
+
+  ```bash
+  # ~/Downloads/dsh-business-graph-0.1.0.tgz
+  # sha1 2ae093acd5cc588fb3702a0ab85c67d399fb54df
+  gh release create v0.1.0 \
+      --repo crazy3water/dsh-business-graph \
+      --title "v0.1.0" \
+      --notes "The published plugin. npm: dsh-business-graph@0.1.0" \
+      ~/Downloads/dsh-business-graph-0.1.0.tgz
+  ```
+
+  Then add one line to the entry file and commit it to the same branch:
+
+  ```yaml
+  tarball: https://github.com/crazy3water/dsh-business-graph/releases/download/v0.1.0/dsh-business-graph-0.1.0.tgz
+  ```
+
 - **`screenshots.json`** in the repository root, listing one to eight images
   the marketplace shows as an App Store gallery. Paths are relative to the
   file and may not leave the plugin's directory. Without it the marketplace
   falls back to the images in the README.
+
+## The pull request
+
+The entry file is the submission; the generated READMEs are rebuilt on the
+list's `main` after the merge, so the branch carries the `.yml` and nothing
+else. The pull request body can be short — the file is the submission:
+
+> Adds `dsh-business-graph`: it turns a code repository into a graph of
+> business rules, each with the file and line it was read from, and lets the
+> agent look them up and see what is still unrecorded. The plugin is
+> published on npm (`dsh-business-graph@0.1.0`) and its `package.json`
+> declares the `dsh.bundle` manifest.
+
+```bash
+# with the GitHub CLI
+gh pr create --repo awesome-dsh-plugin/awesome-dsh-plugin \
+  --base main --head add/crazy3water-dsh-business-graph \
+  --title "Add crazy3water/dsh-business-graph" \
+  --body "Adds dsh-business-graph: it turns a code repository into a graph of business rules, each with the file and line it was read from, and lets the agent look them up and see what is still unrecorded. The plugin is published on npm (dsh-business-graph@0.1.0) and its package.json declares the dsh.bundle manifest."
+```
+
