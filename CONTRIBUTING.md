@@ -23,17 +23,17 @@ CodeGraph keeps.
 
 ## The two packages
 
-This workspace holds two packages that must stay in step:
+Two packages that must stay in step, in two repositories:
 
-| Package | Directory | Role |
+| Package | Repository | Role |
 | --- | --- | --- |
-| `business-graph` (core) | `../business-graph` | The engine: graph model, SQLite store, CodeGraph adapter, query layer, HTML renderer, CLI. |
-| `dsh-business-graph` (plugin) | `.` (this directory) | The DSH binding: seven agent tools, thirteen IPC routes, the sidebar tab and the title-bar button. |
+| `business-graph` (core) | `crazy3water/business-graph` | The engine: graph model, SQLite store, CodeGraph adapter, query layer, HTML renderer, CLI. |
+| `dsh-business-graph` (plugin) | `crazy3water/dsh-business-graph` | The DSH binding: nine agent tools, fifteen IPC routes, the sidebar tab and the title-bar button. |
 
 The plugin declares the core as a **dev** dependency:
 
 ```json
-"devDependencies": { "business-graph": "file:../business-graph" }
+"devDependencies": { "business-graph": "^0.1.0" }
 ```
 
 and esbuild bundles the core's `lib/` into the plugin's `lib/index.js`. The
@@ -42,6 +42,16 @@ published plugin therefore pulls in **no npm dependency of its own** — the
 installed on an air-gapped machine.
 
 ## Working on the two packages
+
+A fresh clone of this repository installs the **published** core from npm and
+builds against it. To work on the core itself, clone its repository next to
+this one and point the dependency at your checkout:
+
+```bash
+cd .. && git clone git@github.com:crazy3water/business-graph.git
+cd dsh-business-graph
+npm install business-graph@file:../business-graph
+```
 
 Build the core **first**. The plugin's build resolves `business-graph` through
 that link, and `npm install` in the plugin runs the build through the
@@ -88,7 +98,7 @@ build` before you start the profile. The plugin logs one line when it is
 ready:
 
 ```text
-business-graph: library ready at /home/you/.business-graph/business-graph.db (schema v4)
+business-graph: library ready at /home/you/.business-graph/business-graph.db (schema v5)
 ```
 
 ## Where things live
@@ -96,8 +106,8 @@ business-graph: library ready at /home/you/.business-graph/business-graph.db (sc
 | Path | What it holds |
 | --- | --- |
 | `src/host/index.ts` | Plugin entry: config, database lifetime, registrations. |
-| `src/host/tools.ts` | The seven agent-facing tools. |
-| `src/host/ipc.ts` | The thirteen POST routes under `/api/dsh-business-graph/`. |
+| `src/host/tools.ts` | The nine agent-facing tools. |
+| `src/host/ipc.ts` | The fifteen POST routes under `/api/dsh-business-graph/`. |
 | `src/client/panel.tsx` | The sidebar panel: rail, canvas, drawer, impact bar. |
 | `src/client/i18n.ts` | The strings the panel uses. |
 | `src/shared/protocol.ts` | The types both halves agree on. Change these together. |
@@ -159,12 +169,30 @@ business-graph: library ready at /home/you/.business-graph/business-graph.db (sc
    else — a stray `node_modules`, a `.env`, a local database — is a bug in
    `files`, not a coincidence.
 
-5. Publish the core first, then the plugin:
+5. Publish the core first, and wait for the registry to release it:
 
    ```bash
-   cd ../business-graph && npm publish
-   cd ../dsh-business-graph && npm publish
+   cd ../business-graph && npm publish --registry=https://registry.npmjs.org/
    ```
 
-6. Tag the release in the plugin repository:
+   A brand-new package name is staged before it is released: the registry may
+   answer with a `0.0.0-stage` placeholder for a few minutes. The version is
+   only installable once `https://registry.npmjs.org/business-graph` shows
+   `dist-tags.latest` equal to it and its tarball downloads. For users in
+   China, ask the mirror to catch up:
+
+   ```bash
+   curl -X PUT https://registry.npmmirror.com/business-graph/sync
+   ```
+
+6. Point the plugin at the released core, rebuild, and publish it:
+
+   ```bash
+   cd ../dsh-business-graph
+   npm install business-graph@^<version>
+   npm run build && npm test
+   npm publish --registry=https://registry.npmjs.org/
+   ```
+
+7. Tag the release in both repositories:
    `git tag v<version> && git push --tags`.
