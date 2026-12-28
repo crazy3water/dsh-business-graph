@@ -27,6 +27,12 @@ const dev = watch || process.argv.includes('--dev')
  * The plugin bundles the core, so the artifact must say which core it holds:
  * a bug report that does not name the engine cannot be reproduced. The core's
  * version is read from the core package itself — the plugin never guesses it.
+ *
+ * The core package that is bundled is the one in `node_modules`, so that is
+ * where the version is read from first: a fresh clone of this repository has
+ * no sibling core checkout, and the copy in `node_modules` is the truth. The
+ * sibling path is the fallback for a checkout that links the core from
+ * somewhere else.
  */
 async function readVersions() {
   const read = async (path) => {
@@ -37,8 +43,17 @@ async function readVersions() {
       return 'unknown'
     }
   }
+  const coreCandidates = [
+    resolve(root, 'node_modules/business-graph/package.json'),
+    resolve(root, '../business-graph/package.json'),
+  ]
+  let core = 'unknown'
+  for (const candidate of coreCandidates) {
+    core = await read(candidate)
+    if (core !== 'unknown') break
+  }
   return {
-    core: await read(resolve(root, '../business-graph/package.json')),
+    core,
     plugin: await read(resolve(root, 'package.json')),
   }
 }

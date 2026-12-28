@@ -8,3 +8,7 @@ client/
 # Local noise
 *.log
 .DS_Store
+
+# The lockfile would pin this machine's dev tree, whose packages are symlinks
+# into a shared store; a fresh clone must resolve the published core itself.
+package-lock.json
