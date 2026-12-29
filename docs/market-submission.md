@@ -41,25 +41,23 @@ the registry. See "Later" below for when to add one.
 
 ## What is still open
 
+**One thing: the pull request.** Everything else the list asks for is true of
+this repository today.
+
+- The **`dsh-plugin` topic** is on `crazy3water/dsh-business-graph` and on
+  `crazy3water/business-graph` (set on 2026-12-29).
+- The **`dsh.bundle` manifest** is declared in `package.json` and is what the
+  gate fetches from the repository's own raw file — it is there today.
+- The plugin is **published on npm**, so the list resolves the package
+  automatically: it reads the repository's `package.json`, finds
+  `dsh-business-graph` on the registry and checks that the package's
+  `repository` points back at this repository. Both are true.
 - **The repository must be one day old.** It was created on 2026-12-28 at
-  14:05 UTC (22:05 Beijing), so the pull request can be opened after
-  **2026-12-29 14:05 UTC (22:05 Beijing)**. The check is automatic and it is
-  not a judgement — it only filters out repositories created minutes before
-  the pull request.
-- **The `dsh-plugin` topic** must be on the repository. It is set from the
-  repository's own page (or with a GitHub token) and cannot be set from here:
-
-  ```bash
-  # with a token that has the `repo` scope
-  curl -X PUT -H "Authorization: token $GITHUB_TOKEN" \
-       -H "Accept: application/vnd.github+json" \
-       https://api.github.com/repos/crazy3water/dsh-business-graph/topics \
-       -d '{"names":["dsh-plugin","business-graph","knowledge-graph","code-analysis"]}'
-  ```
-
-  The same call on `crazy3water/business-graph` gives the core the same topic.
-  Without a token the page works too: repository → Settings → Topics → add
-  `dsh-plugin`.
+  14:05:54 UTC (22:05:54 Beijing), so the pull request can be opened after
+  **2026-12-29 14:05:54 UTC (22:05:54 Beijing)**. The check is automatic and
+  it is not a judgement — it only filters out repositories created minutes
+  before the pull request. It re-runs by itself, so a pull request opened
+  too early is not thrown away: it clears when the day is up.
 
 ## The pre-check, run on this machine
 
@@ -70,6 +68,7 @@ market repository checked out next to it and the entry copied to
 | Check | Result |
 | --- | --- |
 | `node scripts/generate-readme.mjs` | 17,894 entries regenerated in both locales, the new row in each |
+| `validateEntries()` from `scripts/lib/entries.mjs` | 0 problems across all 17,894 entries |
 | `node --test scripts/*.test.mjs` (the seven token-free suites CI runs) | 61 pass, 0 fail |
 | `npx awesome-lint` | 390 warnings and 1 error — **the same counts without the entry**, so the entry adds neither (the one error is the local checkout not being a GitHub repository) |
 | `SKIP_PUBLISH_CHECKS=1 node scripts/build-site.mjs` | exit 0, 17,894 rows × 2 locales |
@@ -77,8 +76,10 @@ market repository checked out next to it and the entry copied to
 What cannot be run here is `scripts/check-submission.mjs`, the gate that walks
 the GitHub API: it needs `GITHUB_TOKEN`, and it checks that the repository
 declares a `dsh.bundle` manifest, is not archived and is at least one day old.
-The first two are true and are described above; the third is a date, and it is
-the only thing between this entry and a pull request.
+The first two are true and were verified against the live repository; the
+third is a date, and it is the only thing between this entry and a pull
+request.
+
 
 
 ## How to submit
@@ -110,6 +111,51 @@ exits non-zero when something is wrong, so a filename or URL mistake shows up
 on the machine instead of as a red cross.
 
 The pull request itself is described below, under "The pull request".
+
+### The same thing without a terminal
+
+The list's repository can be forked and edited in the browser; no git, no
+token, no clone. It is the same submission.
+
+**1.** Open <https://github.com/awesome-dsh-plugin/awesome-dsh-plugin> and press
+**Fork**. GitHub creates `crazy3water/awesome-dsh-plugin`.
+
+**2.** In your fork, go to
+<https://github.com/crazy3water/awesome-dsh-plugin/tree/main/data/plugins>
+and press **Add file → Create new file**.
+
+**3.** Type the file name exactly — two underscores between the owner and the
+repository, because the list reads files by that name and a single underscore
+would leave the entry invisible:
+
+```
+crazy3water__dsh-business-graph.yml
+```
+
+**4.** Paste the content of [`market-entry.yml`](market-entry.yml) — the same
+seven lines:
+
+```yaml
+url: https://github.com/crazy3water/dsh-business-graph
+name: crazy3water/dsh-business-graph
+category: agi
+description:
+  en: Turns a code repository into a graph of business rules, each with the file and line it was read from, and lets the agent look them up and see what is still unrecorded.
+  zh: 把代码仓库变成一张业务规则图：每条规则都记着它来自哪个文件的哪一行，智能体可以查，也能看见还有哪些没记下来。
+icon: https://raw.githubusercontent.com/crazy3water/dsh-business-graph/main/assets/icon-180.png
+```
+
+**5.** Scroll down, write a commit message ("Add crazy3water/dsh-business-graph")
+and press **Commit changes**.
+
+**6.** GitHub offers "Create pull request" right there. The base repository must
+be `awesome-dsh-plugin/awesome-dsh-plugin` and the base branch `main` —
+that is the default when you forked it. Write the title
+"Add crazy3water/dsh-business-graph", paste the body from "The pull
+request" below, and press **Create pull request**.
+
+The generated READMEs are not part of the pull request: the list rebuilds them
+on `main` after the merge.
 
 ## Later
 
