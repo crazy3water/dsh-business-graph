@@ -133,20 +133,27 @@ function seedEntry(databasePath) {
 }
 
 describe('the plugin on the host', () => {
-  it('registers the nine tools the model reads', async () => {
+  it('registers the tools the model reads', async () => {
     const context = await startPlugin()
     try {
       const names = context.registered.map((definition) => definition.name).sort()
       assert.deepEqual(names, [
         'business_analyze',
+        'business_analyze_project',
         'business_bind',
         'business_catalog',
+        'business_chain',
+        'business_chains',
         'business_confirm',
         'business_coverage',
+        'business_decide_proposals',
         'business_graph',
         'business_paths',
+        'business_proposals',
+        'business_propose_link',
         'business_resolve',
         'business_review',
+        'business_seams',
       ])
     } finally {
       context.unload()
@@ -181,7 +188,7 @@ describe('the plugin on the host', () => {
 
   it('takes the tools off the host when it is unloaded', async () => {
     const context = await startPlugin()
-    assert.equal(context.registered.length, 9)
+    assert.equal(context.registered.length, 16)
     context.unload()
     assert.equal(context.registered.length, 0)
     assert.equal(context.routes.length, 0)

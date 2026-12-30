@@ -139,7 +139,9 @@ button in the title bar.
 
 ### In the conversation (recommended)
 
-The plugin gives the agent nine tools:
+The plugin gives the agent sixteen tools. The first nine answer *what this
+product exposes*; the seven after them answer *what this product does, in
+what order, and where was it cut in two*.
 
 | Tool | Purpose |
 | --- | --- |
@@ -152,6 +154,13 @@ The plugin gives the agent nine tools:
 | `business_review` | **Judge a whole round at once**: which decision points carry a rule and which are plumbing, written down in one call. A confirmed point becomes a rule; a dismissed point is remembered as *looked at and not product knowledge*, so it is not raised again |
 | `business_coverage` | **The knowledge coverage map**: five dimensions (entry, capability, rules, decisions, sources) and one row per entry, worst-known first — what the team knows and what is still dark |
 | `business_graph` | The whole graph as nodes and edges: capabilities, entries, rules, the code decisions that carry them, and the symbols in between |
+| `business_analyze_project` | **Read a whole project in one call**: every entry's call chain and decision points go into the graph, so a repository nobody knows yet becomes visible in one step; the page routes of a front end stay out unless they are asked for |
+| `business_chains` | **The business lines of the project**: the entries of one product, in the order the seams give, and the entries that belong to no line yet |
+| `business_chain` | **One line in full**: its steps in order, the code behind every step, the rules that were written down, and the parts nobody knows yet |
+| `business_seams` | **Where it was cut in two**: the pairs of entries that look like one thing and are not joined yet — the same data, reaching each other in code, sharing a file, two steps of one line with nothing between them. The tool points; the judgement is still a person's |
+| `business_propose_link` | Ask for two lines to be joined; the request waits for a person, because a wrong join is worse than a missing one |
+| `business_proposals` | The requests waiting for a decision, and the ones already decided |
+| `business_decide_proposals` | Approve or reject them; a rejected pair is not asked about again |
 
 A typical exchange:
 

@@ -35,6 +35,13 @@ after(() => rmSync(temporary, { recursive: true, force: true }))
 const TOOL_NAMES = [
   'business_catalog',
   'business_analyze',
+  'business_analyze_project',
+  'business_chains',
+  'business_chain',
+  'business_seams',
+  'business_propose_link',
+  'business_proposals',
+  'business_decide_proposals',
   'business_resolve',
   'business_paths',
   'business_confirm',
@@ -48,6 +55,13 @@ const TOOL_NAMES = [
 const REQUIRED_ARGUMENTS = {
   business_catalog: [],
   business_analyze: ['path'],
+  business_analyze_project: [],
+  business_chains: [],
+  business_chain: ['name'],
+  business_seams: [],
+  business_propose_link: ['from', 'to'],
+  business_proposals: [],
+  business_decide_proposals: ['decision'],
   business_resolve: ['term'],
   business_paths: ['term'],
   business_confirm: ['method', 'path', 'decision', 'title', 'statement', 'kind'],
@@ -161,7 +175,7 @@ function confirmTool(ctx) {
 }
 
 describe('the tools', () => {
-  it('registers nine tools and releases them again', () => {
+  it('registers every tool and releases them again', () => {
     const graph = freshGraph()
     try {
       const ctx = fakeContext()
@@ -778,6 +792,125 @@ describe('the tools', () => {
     } finally {
       dispose()
       database.close()
+    }
+  })
+})
+
+describe('the chain tools', () => {
+  /** A project with two entries of one product and one relation between them. */
+  function makeProduct(root) {
+    const graph = freshGraph()
+    graph.store.upsertProject({ rootPath: root })
+    const projectId = graph.store.getProjectByPath(root).id
+    graph.store.saveProfile({
+      projectId,
+      method: 'GET',
+      path: '/api/alerts',
+      title: '读取告警规则',
+      product: '告警',
+      chain: [{ symbol: 'list_alerts', file: 'backend/app/api/alerts.py', line: 12, role: 'handler' }],
+    })
+    graph.store.saveProfile({
+      projectId,
+      method: 'POST',
+      path: '/api/alerts',
+      title: '写入告警规则',
+      product: '告警',
+      chain: [{ symbol: 'create_alert', file: 'backend/app/api/alerts.py', line: 30, role: 'handler' }],
+    })
+    graph.store.saveProfile({
+      projectId,
+      method: 'POST',
+      path: '/api/orders',
+      title: '下单',
+      product: '下单',
+      chain: [{ symbol: 'place_order', file: 'backend/app/api/alerts.py', line: 60, role: 'handler' }],
+    })
+    return graph
+  }
+
+  it('reads the chains of a project', async () => {
+    const { root } = makeRepository('chains')
+    const graph = makeProduct(root)
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      const result = await tool('business_chains').execute({ project_root: root })
+      assert.equal(result.chains.length, 2)
+      const alerts = result.chains.find((chain) => chain.name === '告警')
+      assert.ok(alerts, 'the chain of the product is there')
+      assert.equal(alerts.steps.length, 2)
+      assert.equal(result.unchained.length, 0)
+
+      const only = await tool('business_chains').execute({
+        project_root: root,
+        product: '告警',
+      })
+      assert.equal(only.chains.length, 1)
+      assert.equal(only.chains[0].name, '告警')
+    } finally {
+      graph.close()
+    }
+  })
+
+  it('reads one chain with its steps and its code', async () => {
+    const { root } = makeRepository('one-chain')
+    const graph = makeProduct(root)
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      const result = await tool('business_chain').execute({ name: '告警', project_root: root })
+      assert.ok(result.chain, 'the chain is there')
+      assert.equal(result.chain.steps.length, 2)
+      assert.equal(result.chain.steps[0].method, 'GET')
+      assert.equal(result.chain.steps[0].chain.length, 1)
+      assert.equal(result.chain.steps[0].chain[0].symbol, 'list_alerts')
+    } finally {
+      graph.close()
+    }
+  })
+
+  it('asks for two chains to be joined and decides the request', async () => {
+    const { root } = makeRepository('link-round-trip')
+    const graph = makeProduct(root)
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      const proposed = await tool('business_propose_link').execute({
+        from: '告警',
+        to: '下单',
+        reason: '规则命中之后下单',
+        evidence: ['backend/app/api/alerts.py:44'],
+        project_root: root,
+      })
+      assert.equal(proposed.proposal.status, 'pending')
+
+      const waiting = await tool('business_proposals').execute({
+        project_root: root,
+        status: 'pending',
+      })
+      assert.equal(waiting.proposals.length, 1)
+      assert.equal(waiting.proposals[0].reason, '规则命中之后下单')
+
+      const decided = await tool('business_decide_proposals').execute({
+        ids: [proposed.proposal.id],
+        decision: 'approved',
+        project_root: root,
+      })
+      assert.equal(decided.decided.length, 1)
+      assert.equal(decided.decided[0].status, 'approved')
+
+      const after = await tool('business_proposals').execute({ project_root: root })
+      assert.equal(after.proposals.length, 1)
+      assert.equal(after.proposals[0].status, 'approved')
+    } finally {
+      graph.close()
     }
   })
 })

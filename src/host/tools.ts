@@ -1,17 +1,30 @@
 /**
  * Model-facing tools.
  *
- * The nine tools form one loop:
+ * The tools form one loop:
  *
- *   `business_catalog`  — what does this product expose?
- *   `business_analyze`  — what does one entry reach, and where does it decide?
- *   `business_resolve`  — what does this business word mean in the code?
- *   `business_paths`    — what would a change on this word touch?
- *   `business_confirm`  — what did we learn, and where does it live in code?
- *   `business_bind`     — what does the data decide that the code cannot say?
- *   `business_review`   — which of these places carry a rule, and which do not?
- *   `business_coverage` — what does the team know, and what is still dark?
- *   `business_graph`    — what is the whole picture?
+ *   `business_catalog`         — what does this product expose?
+ *   `business_analyze`         — what does one entry reach, and where does it decide?
+ *   `business_analyze_project` — read a whole project into the graph in one call.
+ *   `business_chains`          — which business lines does this product have?
+ *   `business_chain`           — one line, step by step, with its code and its rules.
+ *   `business_seams`           — where was one thing cut in two?
+ *   `business_propose_link`    — ask for two lines to be joined.
+ *   `business_proposals`       — which requests are waiting for a decision?
+ *   `business_decide_proposals`— approve or reject them.
+ *   `business_resolve`         — what does this business word mean in the code?
+ *   `business_paths`           — what would a change on this word touch?
+ *   `business_confirm`         — what did we learn, and where does it live in code?
+ *   `business_bind`            — what does the data decide that the code cannot say?
+ *   `business_review`          — which of these places carry a rule, and which do not?
+ *   `business_coverage`        — what does the team know, and what is still dark?
+ *   `business_graph`           — what is the whole picture?
+ *
+ * The chain tools are the ones the product is made of. `business_catalog`
+ * says which entrances exist; the chain tools say what the product *does*,
+ * in the order it does it, and where the flow was cut in two. An agent that
+ * has to answer "how does this feature work" reads the chains, not the
+ * catalogue.
  *
  * `business_paths` is the one that answers the question the tool exists for:
  * "this requirement talks about *that*, what does the product already do
@@ -1879,10 +1892,1275 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
     }),
   }
 
+  const analyzeProject: ToolDefinition = {
+    name: 'business_analyze_project',
+    description:
+      'Read every entry of a project into the graph in one call: the call ' +
+      'chain behind each entry and the places where it decides something. ' +
+      'This is how a repository nobody knows yet gets into the graph — one ' +
+      'call instead of one call per entry. A large project takes minutes. ' +
+      'The rules are never touched: an analysis only says where to look.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository to read. Optional.',
+        },
+        method: {
+          type: 'string',
+          description: 'Only the entries with this HTTP method.',
+        },
+        contains: {
+          type: 'string',
+          description: 'Only the entries whose path holds this text.',
+        },
+        depth: {
+          type: 'number',
+          description: 'How deep the call chain of an entry is walked (default 3).',
+        },
+        max_candidates: {
+          type: 'number',
+          description: 'How many decision points one entry may record (default 60).',
+        },
+        limit: {
+          type: 'number',
+          description: 'How many entries at most.',
+        },
+        with_pages: {
+          type: 'boolean',
+          description:
+            'Read the page routes of a front end as well. They have no HTTP ' +
+            'method, so they stay out by default.',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          analysed: { type: 'number' },
+          failed: { type: 'number' },
+          skipped: { type: 'number' },
+          entries: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                method: { type: 'string' },
+                path: { type: 'string' },
+                steps: { type: 'number' },
+                decisions: { type: 'number' },
+              },
+              required: ['method', 'path', 'steps', 'decisions'],
+            },
+          },
+          failures: { type: 'array', items: { type: 'string' } },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['project', 'analysed', 'failed', 'skipped', 'entries', 'failures', 'warnings'],
+      },
+      render: (_args, value) => {
+        const result = value as {
+          project: { name: string }
+          analysed: number
+          failed: number
+          skipped: number
+          failures: string[]
+        }
+        return [
+          {
+            type: 'text',
+            text:
+              `${result.project.name} — 读了 ${result.analysed} 个入口` +
+              (result.failed > 0 ? `，失败 ${result.failed} 个` : '') +
+              (result.skipped > 0 ? `，跳过 ${result.skipped} 个页面路由` : '') +
+              (result.failures.length ? `\n${result.failures.slice(0, 5).join('\n')}` : ''),
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const result = await context.service.analyzeAll(root, {
+        method: trimmed(input.method),
+        contains: trimmed(input.contains),
+        depth: num(input.depth),
+        maxCandidates: num(input.max_candidates),
+        limit: num(input.limit),
+        withPages: bool(input.with_pages),
+      })
+      return {
+        project: {
+          id: result.project.id,
+          name: result.project.name,
+          root_path: result.project.rootPath,
+        },
+        analysed: result.analysed,
+        failed: result.failed,
+        skipped: result.skipped,
+        entries: result.entries.map((entry) => ({
+          method: entry.method,
+          path: entry.path,
+          steps: entry.steps,
+          decisions: entry.decisions,
+        })),
+        failures: result.failures,
+        warnings: [
+          ...(guessed ? [`the repository was guessed: ${root}`] : []),
+          ...result.warnings,
+        ],
+      }
+    },
+    presentCall: () => ({
+      card: 'generic',
+      title: 'Read the whole project into the graph',
+      kind: 'other',
+      rawInput: '',
+    }),
+  }
+
+  const chains: ToolDefinition = {
+    name: 'business_chains',
+    description:
+      'Read the business chains of a project: the entries that belong to one ' +
+      'product, in the order the seams give, and the entries that belong to ' +
+      'no chain yet. A chain is not written down — it is read from the ' +
+      'entries, the rules and the bindings every time, so it is never older ' +
+      'than what it is made of. Use it to see what the product does, step by ' +
+      'step, rather than as a list of endpoints.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        product: {
+          type: 'string',
+          description: 'Only the chains of this product.',
+        },
+        depth: {
+          type: 'number',
+          description: 'How deep the call chain of a step is walked (default 3).',
+        },
+        live: {
+          type: 'boolean',
+          description:
+            'Read the code again instead of using the chain that was recorded. ' +
+            'Slower, but it sees the code as it is now.',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          chains: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string' },
+                name: { type: 'string' },
+                summary: { type: 'string' },
+                steps: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      order: { type: 'number' },
+                      method: { type: 'string' },
+                      path: { type: 'string' },
+                      title: { type: 'string' },
+                      summary: { type: 'string' },
+                      product: { type: 'string' },
+                      status: { type: 'string' },
+                      rules: { type: 'number' },
+                      gaps: { type: 'number' },
+                    },
+                    required: ['order', 'method', 'path', 'title', 'rules', 'gaps'],
+                  },
+                },
+                seams: { type: 'number' },
+                links: { type: 'number' },
+                files: { type: 'array', items: { type: 'string' } },
+                gaps: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      kind: { type: 'string' },
+                      message: { type: 'string' },
+                      action: { type: 'string' },
+                    },
+                    required: ['kind', 'message', 'action'],
+                  },
+                },
+              },
+              required: ['id', 'name', 'summary', 'steps', 'seams', 'links', 'files', 'gaps'],
+            },
+          },
+          unchained: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                method: { type: 'string' },
+                path: { type: 'string' },
+                title: { type: 'string' },
+                product: { type: 'string' },
+              },
+              required: ['method', 'path', 'title', 'product'],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['project', 'chains', 'unchained', 'warnings'],
+      },
+      render: (_args, value) => {
+        const result = value as {
+          project: { name: string }
+          chains: Array<{
+            name: string
+            steps: Array<{ order: number; method: string; path: string; rules: number }>
+            gaps: Array<{ message: string }>
+          }>
+          unchained: Array<{ method: string; path: string }>
+          warnings: string[]
+        }
+        const lines = result.chains.map((chain) => {
+          const steps = chain.steps
+            .map((step) => `      ${step.order}. ${step.method} ${step.path}`)
+            .join('\n')
+          const gaps = chain.gaps.length
+            ? `\n    未知的部分:\n${chain.gaps.map((gap) => `      - ${gap.message}`).join('\n')}`
+            : ''
+          return `  ${chain.name}（${chain.steps.length} 步）\n${steps}${gaps}`
+        })
+        const loose = result.unchained.length
+          ? `\n  不属于任何链的入口: ${result.unchained.length} 个\n${result.unchained
+              .slice(0, 10)
+              .map((entry) => `      ${entry.method} ${entry.path}`)
+              .join('\n')}`
+          : ''
+        const warnings = result.warnings.length
+          ? `\nWarnings:\n- ${result.warnings.join('\n- ')}`
+          : ''
+        return [
+          {
+            type: 'text',
+            text: `${result.project.name} — ${result.chains.length} 条业务链\n${lines.join('\n')}${loose}${warnings}`,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const result = await context.service.chains(root, {
+        depth: num(input.depth),
+        live: bool(input.live),
+      })
+      const wanted = trimmed(input.product)
+      const chains = wanted
+        ? result.chains.filter((chain) => chain.name.includes(wanted))
+        : result.chains
+      return {
+        project: {
+          id: result.project.id,
+          name: result.project.name,
+          root_path: result.project.rootPath,
+        },
+        chains: chains.map((chain) => ({
+          id: chain.id,
+          name: chain.name,
+          summary: chain.summary,
+          steps: chain.steps.map((step) => ({
+            order: step.order,
+            method: step.method,
+            path: step.path,
+            title: step.title,
+            summary: step.summary,
+            product: step.product,
+            status: step.status,
+            rules: step.rules.length,
+            gaps: step.gaps.length,
+          })),
+          seams: chain.seams.length,
+          links: chain.links.length,
+          files: chain.files,
+          gaps: chain.gaps.map((gap) => ({
+            kind: gap.kind,
+            message: gap.message,
+            action: gap.action,
+          })),
+        })),
+        unchained: result.unchained.map((entry) => ({
+          method: entry.method,
+          path: entry.path,
+          title: entry.title,
+          product: entry.product,
+        })),
+        warnings: [
+          ...(guessed ? [`the repository was guessed: ${root}`] : []),
+          ...result.warnings,
+        ],
+      }
+    },
+    presentCall: () => ({
+      card: 'generic',
+      title: 'Read the business chains',
+      kind: 'other',
+      rawInput: '',
+    }),
+  }
+
+  const chain: ToolDefinition = {
+    name: 'business_chain',
+    description:
+      'Read one business chain in full: its steps in order, what joins them, ' +
+      'the code behind every step, the rules that were written down and the ' +
+      'parts nobody knows yet. This is the picture of one piece of the ' +
+      'product — use it when a requirement talks about that piece.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        name: {
+          type: 'string',
+          description: 'The name of the chain, as `business_chains` reported it.',
+        },
+        depth: {
+          type: 'number',
+          description: 'How deep the call chain of a step is walked (default 3).',
+        },
+        live: {
+          type: 'boolean',
+          description: 'Read the code again instead of using the chain that was recorded.',
+        },
+      },
+      required: ['name'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          chain: {
+            oneOf: [
+              {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              summary: { type: 'string' },
+              steps: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    order: { type: 'number' },
+                    method: { type: 'string' },
+                    path: { type: 'string' },
+                    title: { type: 'string' },
+                    summary: { type: 'string' },
+                    product: { type: 'string' },
+                    status: { type: 'string' },
+                    seam_in: {
+                      oneOf: [
+                        {
+                          type: 'object',
+                          additionalProperties: false,
+                          properties: {
+                            kind: { type: 'string' },
+                            detail: { type: 'string' },
+                            status: { type: 'string' },
+                            source_name: { type: 'string' },
+                            site_file: { type: 'string' },
+                            site_line: { type: 'number' },
+                          },
+                          required: ['kind', 'detail', 'status'],
+                        },
+                        { type: 'null' },
+                      ],
+                    },
+                    chain: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                          symbol: { type: 'string' },
+                          file: { type: 'string' },
+                          line: { type: 'number' },
+                          role: { type: 'string' },
+                        },
+                        required: ['symbol', 'file', 'line', 'role'],
+                      },
+                    },
+                    rules: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                          id: { type: 'string' },
+                          title: { type: 'string' },
+                          statement: { type: 'string' },
+                          kind: { type: 'string' },
+                          evidence: {
+                            type: 'array',
+                            items: {
+                              type: 'object',
+                              additionalProperties: false,
+                              properties: {
+                                file: { type: 'string' },
+                                line: { type: 'number' },
+                                quote: { type: 'string' },
+                              },
+                              required: ['file', 'line'],
+                            },
+                          },
+                        },
+                        required: ['id', 'title', 'statement', 'kind', 'evidence'],
+                      },
+                    },
+                    gaps: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                          kind: { type: 'string' },
+                          message: { type: 'string' },
+                          action: { type: 'string' },
+                        },
+                        required: ['kind', 'message', 'action'],
+                      },
+                    },
+                  },
+                  required: ['order', 'method', 'path', 'title', 'chain', 'rules', 'gaps'],
+                },
+              },
+              links: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    chain: { type: 'string' },
+                    direction: { type: 'string' },
+                    detail: { type: 'string' },
+                    status: { type: 'string' },
+                    entry_method: { type: 'string' },
+                    entry_path: { type: 'string' },
+                    other_method: { type: 'string' },
+                    other_path: { type: 'string' },
+                  },
+                  required: ['chain', 'direction', 'detail', 'status'],
+                },
+              },
+              gaps: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    kind: { type: 'string' },
+                    message: { type: 'string' },
+                    action: { type: 'string' },
+                  },
+                  required: ['kind', 'message', 'action'],
+                },
+              },
+              files: { type: 'array', items: { type: 'string' } },
+            },
+                required: ['id', 'name', 'summary', 'steps', 'links', 'gaps', 'files'],
+              },
+              { type: 'null' },
+            ],
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['project', 'chain', 'warnings'],
+      },
+      render: (_args, value) => {
+        const result = value as {
+          project: { name: string }
+          chain: {
+            name: string
+            summary: string
+            steps: Array<{
+              order: number
+              method: string
+              path: string
+              rules: unknown[]
+              chain: unknown[]
+              seam_in: { detail: string } | null
+              gaps: Array<{ message: string }>
+            }>
+            gaps: Array<{ message: string }>
+          } | null
+          warnings: string[]
+        }
+        if (!result.chain) {
+          return [{ type: 'text', text: 'no chain with that name' }]
+        }
+        const steps = result.chain.steps
+          .map(
+            (step) =>
+              `  ${step.order}. ${step.method} ${step.path} — ${step.rules.length} 条规则, ` +
+              `${step.chain.length} 个代码点${step.seam_in ? `\n     接缝: ${step.seam_in.detail}` : ''}` +
+              `${step.gaps.length ? `\n     未知: ${step.gaps.map((gap) => gap.message).join('; ')}` : ''}`,
+          )
+          .join('\n')
+        const gaps = result.chain.gaps.length
+          ? `\n  整条链还差:\n${result.chain.gaps.map((gap) => `    - ${gap.message}`).join('\n')}`
+          : ''
+        return [
+          {
+            type: 'text',
+            text: `${result.project.name} — ${result.chain.name}\n${result.chain.summary}\n${steps}${gaps}`,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const name = str(input.name).trim()
+      const result = await context.service.chain(root, name, {
+        depth: num(input.depth),
+        live: bool(input.live),
+      })
+      return {
+        project: {
+          id: result.project.id,
+          name: result.project.name,
+          root_path: result.project.rootPath,
+        },
+        chain: result.chain
+          ? {
+              id: result.chain.id,
+              name: result.chain.name,
+              summary: result.chain.summary,
+              steps: result.chain.steps.map((step) => ({
+                order: step.order,
+                method: step.method,
+                path: step.path,
+                title: step.title,
+                summary: step.summary,
+                product: step.product,
+                status: step.status,
+                seam_in: step.seamIn
+                  ? {
+                      kind: step.seamIn.kind,
+                      detail: step.seamIn.detail,
+                      status: step.seamIn.status,
+                      ...(step.seamIn.source === undefined
+                        ? {}
+                        : { source_name: step.seamIn.source.name }),
+                      ...(step.seamIn.site === undefined
+                        ? {}
+                        : { site_file: step.seamIn.site.file, site_line: step.seamIn.site.line }),
+                    }
+                  : null,
+                chain: step.chain.map((node) => ({
+                  symbol: node.symbol,
+                  file: node.file,
+                  line: node.line,
+                  role: node.role,
+                })),
+                rules: step.rules.map((rule) => ({
+                  id: rule.id,
+                  title: rule.title,
+                  statement: rule.statement,
+                  kind: rule.kind,
+                  evidence: rule.evidence.map((evidence) => ({
+                    file: evidence.file,
+                    line: evidence.line,
+                    ...(evidence.quote === undefined ? {} : { quote: evidence.quote }),
+                  })),
+                })),
+                gaps: step.gaps.map((gap) => ({
+                  kind: gap.kind,
+                  message: gap.message,
+                  action: gap.action,
+                })),
+              })),
+              links: result.chain.links.map((link) => ({
+                chain: link.chain,
+                direction: link.direction,
+                detail: link.detail,
+                status: link.status,
+                entry_method: link.entry.method,
+                entry_path: link.entry.path,
+                other_method: link.other.method,
+                other_path: link.other.path,
+              })),
+              gaps: result.chain.gaps.map((gap) => ({
+                kind: gap.kind,
+                message: gap.message,
+                action: gap.action,
+              })),
+              files: result.chain.files,
+            }
+          : null,
+        warnings: [
+          ...(guessed ? [`the repository was guessed: ${root}`] : []),
+          ...result.warnings,
+        ],
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Read one business chain',
+      kind: 'other',
+      rawInput: str((args as { name?: string })?.name),
+    }),
+  }
+
+  const seams: ToolDefinition = {
+    name: 'business_seams',
+    description:
+      'Find the pairs of entries that look like one thing but are not joined ' +
+      'yet: two entries that touch the same data, two that reach each other ' +
+      'in code, two that share a file, and two steps of one chain with ' +
+      'nothing between them. The tool does not judge — it points at the ' +
+      'places where the business was cut in two. Read the code of both ' +
+      'entries before saying whether they are one thing.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        product: {
+          type: 'string',
+          description: 'Only the candidates inside this product.',
+        },
+        limit: {
+          type: 'number',
+          description: 'How many candidates to return (default 40).',
+        },
+        live: {
+          type: 'boolean',
+          description: 'Read the code again instead of using the chain that was recorded.',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          candidates: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string' },
+                kind: { type: 'string' },
+                reason: { type: 'string' },
+                action: { type: 'string' },
+                status: { type: 'string' },
+                from_method: { type: 'string' },
+                from_path: { type: 'string' },
+                from_product: { type: 'string' },
+                to_method: { type: 'string' },
+                to_path: { type: 'string' },
+                to_product: { type: 'string' },
+                source_name: { type: 'string' },
+                site_file: { type: 'string' },
+                site_line: { type: 'number' },
+              },
+              required: ['id', 'kind', 'reason', 'action', 'status', 'from_method', 'from_path', 'to_method', 'to_path'],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['project', 'candidates', 'warnings'],
+      },
+      render: (_args, value) => {
+        const result = value as {
+          project: { name: string }
+          candidates: Array<{
+            kind: string
+            reason: string
+            action: string
+            from_method: string
+            from_path: string
+            to_method: string
+            to_path: string
+          }>
+          warnings: string[]
+        }
+        const lines = result.candidates
+          .map(
+            (candidate) =>
+              `  [${candidate.kind}] ${candidate.from_method} ${candidate.from_path} ↔ ` +
+              `${candidate.to_method} ${candidate.to_path}\n    ${candidate.reason}\n    → ${candidate.action}`,
+          )
+          .join('\n')
+        return [
+          {
+            type: 'text',
+            text: `${result.project.name} — ${result.candidates.length} 处可能的断点\n${lines}`,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const result = await context.service.seams(root, {
+        depth: num(input.depth),
+        live: bool(input.live),
+      })
+      const wanted = trimmed(input.product)
+      const limit = num(input.limit) ?? 40
+      const candidates = result.candidates
+        .filter(
+          (candidate) =>
+            !wanted ||
+            candidate.from.product.includes(wanted) ||
+            candidate.to.product.includes(wanted),
+        )
+        .slice(0, Math.max(1, limit))
+      return {
+        project: {
+          id: result.project.id,
+          name: result.project.name,
+          root_path: result.project.rootPath,
+        },
+        candidates: candidates.map((candidate) => ({
+          id: candidate.id,
+          kind: candidate.kind,
+          reason: candidate.reason,
+          action: candidate.action,
+          status: candidate.status,
+          from_method: candidate.from.method,
+          from_path: candidate.from.path,
+          from_product: candidate.from.product,
+          to_method: candidate.to.method,
+          to_path: candidate.to.path,
+          to_product: candidate.to.product,
+          ...(candidate.source === undefined ? {} : { source_name: candidate.source.name }),
+          ...(candidate.site === undefined
+            ? {}
+            : { site_file: candidate.site.file, site_line: candidate.site.line }),
+        })),
+        warnings: [
+          ...(guessed ? [`the repository was guessed: ${root}`] : []),
+          ...result.warnings,
+        ],
+      }
+    },
+    presentCall: () => ({
+      card: 'generic',
+      title: 'Find the broken parts of the business',
+      kind: 'other',
+      rawInput: '',
+    }),
+  }
+
+  const proposeLink: ToolDefinition = {
+    name: 'business_propose_link',
+    description:
+      'Ask for two chains to be joined: one hands its result over to the ' +
+      'other. The request waits for a person to approve it — the tool does ' +
+      'not join two chains on its own, because a wrong join is worse than a ' +
+      'missing one. Give the reason and, when it is known, the file and line ' +
+      'where the handover happens.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        from: {
+          type: 'string',
+          description: 'The chain that comes first, by name.',
+        },
+        to: {
+          type: 'string',
+          description: 'The chain that comes after, by name.',
+        },
+        from_entry: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            method: { type: 'string' },
+            path: { type: 'string' },
+          },
+          required: ['method', 'path'],
+          description: 'The entry of the first chain that hands the result over.',
+        },
+        to_entry: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            method: { type: 'string' },
+            path: { type: 'string' },
+          },
+          required: ['method', 'path'],
+          description: 'The entry of the second chain that picks the result up.',
+        },
+        reason: {
+          type: 'string',
+          description: 'One sentence: why the two chains should be joined.',
+        },
+        evidence: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Where the relation was seen, as `file:line`.',
+        },
+      },
+      required: ['from', 'to'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          proposal: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              kind: { type: 'string' },
+              from_method: { type: 'string' },
+              from_path: { type: 'string' },
+              to_method: { type: 'string' },
+              to_path: { type: 'string' },
+              reason: { type: 'string' },
+              evidence: { type: 'array', items: { type: 'string' } },
+              status: { type: 'string' },
+              actor: { type: 'string' },
+              created_at: { type: 'string' },
+            },
+            required: ['id', 'kind', 'from_method', 'from_path', 'to_method', 'to_path', 'reason', 'status'],
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['project', 'proposal', 'warnings'],
+      },
+      render: (_args, value) => {
+        const result = value as {
+          proposal: {
+            id: string
+            from_method: string
+            from_path: string
+            to_method: string
+            to_path: string
+            reason: string
+            status: string
+          }
+        }
+        return [
+          {
+            type: 'text',
+            text:
+              `已提出连接申请 ${result.proposal.id}（${result.proposal.status}）\n` +
+              `  ${result.proposal.from_method} ${result.proposal.from_path} → ` +
+              `${result.proposal.to_method} ${result.proposal.to_path}\n` +
+              `  ${result.proposal.reason}\n` +
+              `  等一个人来批准。`,
+          },
+        ]
+      },
+    },
+    async execute(args, exec) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root } = resolveRoot(context, str(input.project_root))
+      const fromEntry = input.from_entry as { method?: string; path?: string } | undefined
+      const toEntry = input.to_entry as { method?: string; path?: string } | undefined
+      const result = await context.service.proposeLink(root, {
+        from: str(input.from).trim(),
+        to: str(input.to).trim(),
+        ...(fromEntry?.method && fromEntry?.path
+          ? { fromEntry: { method: fromEntry.method, path: fromEntry.path } }
+          : {}),
+        ...(toEntry?.method && toEntry?.path
+          ? { toEntry: { method: toEntry.method, path: toEntry.path } }
+          : {}),
+        reason: trimmed(input.reason),
+        evidence: Array.isArray(input.evidence)
+          ? input.evidence.map((item) => String(item))
+          : undefined,
+        actor: callerAgent(exec),
+      })
+      const proposal = result.proposal
+      return {
+        project: {
+          id: result.project.id,
+          name: result.project.name,
+          root_path: result.project.rootPath,
+        },
+        proposal: {
+          id: proposal.id,
+          kind: proposal.kind,
+          from_method: proposal.from.method,
+          from_path: proposal.from.path,
+          to_method: proposal.to.method,
+          to_path: proposal.to.path,
+          reason: proposal.reason,
+          evidence: proposal.evidence,
+          status: proposal.status,
+          actor: proposal.actor,
+          created_at: proposal.createdAt,
+        },
+        warnings: result.warnings,
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Ask for two chains to be joined',
+      kind: 'other',
+      rawInput: `${str((args as { from?: string })?.from)} → ${str((args as { to?: string })?.to)}`,
+    }),
+  }
+
+  const proposals: ToolDefinition = {
+    name: 'business_proposals',
+    description:
+      'Read the requests to join two chains that are waiting for a decision, ' +
+      'and the ones that were already decided. A request is written by a ' +
+      'person or by an agent that saw the two halves of one thing; it becomes ' +
+      'a link when somebody approves it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        status: {
+          type: 'string',
+          description: 'Only the requests in this state: pending, approved or rejected.',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          proposals: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string' },
+                kind: { type: 'string' },
+                from_method: { type: 'string' },
+                from_path: { type: 'string' },
+                to_method: { type: 'string' },
+                to_path: { type: 'string' },
+                reason: { type: 'string' },
+                evidence: { type: 'array', items: { type: 'string' } },
+                status: { type: 'string' },
+                actor: { type: 'string' },
+                created_at: { type: 'string' },
+                decided_at: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+              },
+              required: ['id', 'kind', 'from_method', 'from_path', 'to_method', 'to_path', 'reason', 'status'],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['project', 'proposals', 'warnings'],
+      },
+      render: (_args, value) => {
+        const result = value as {
+          proposals: Array<{
+            id: string
+            status: string
+            from_method: string
+            from_path: string
+            to_method: string
+            to_path: string
+            reason: string
+          }>
+        }
+        const lines = result.proposals
+          .map(
+            (proposal) =>
+              `  ${proposal.id} [${proposal.status}] ${proposal.from_method} ${proposal.from_path} → ` +
+              `${proposal.to_method} ${proposal.to_path}\n    ${proposal.reason}`,
+          )
+          .join('\n')
+        return [{ type: 'text', text: `${result.proposals.length} 个连接申请\n${lines}` }]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const status = trimmed(input.status)
+      const result = await context.service.proposals(root, {
+        status: status === 'pending' || status === 'approved' || status === 'rejected' ? status : 'all',
+      })
+      return {
+        project: {
+          id: result.project.id,
+          name: result.project.name,
+          root_path: result.project.rootPath,
+        },
+        proposals: result.proposals.map((proposal) => ({
+          id: proposal.id,
+          kind: proposal.kind,
+          from_method: proposal.from.method,
+          from_path: proposal.from.path,
+          to_method: proposal.to.method,
+          to_path: proposal.to.path,
+          reason: proposal.reason,
+          evidence: proposal.evidence,
+          status: proposal.status,
+          actor: proposal.actor,
+          created_at: proposal.createdAt,
+          decided_at: proposal.decidedAt,
+        })),
+        warnings: [
+          ...(guessed ? [`the repository was guessed: ${root}`] : []),
+          ...result.warnings,
+        ],
+      }
+    },
+    presentCall: () => ({
+      card: 'generic',
+      title: 'Read the chain link requests',
+      kind: 'other',
+      rawInput: '',
+    }),
+  }
+
+  const decideProposals: ToolDefinition = {
+    name: 'business_decide_proposals',
+    description:
+      'Decide the requests to join two chains: approve them, so the chains ' +
+      'become one flow, or reject them, so they stay apart. A rejected pair ' +
+      'is not asked about again — the answer is remembered.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'The requests to decide.',
+        },
+        decision: {
+          type: 'string',
+          description: 'approved or rejected.',
+        },
+        all: {
+          type: 'boolean',
+          description: 'Decide every request that is still waiting.',
+        },
+        product: {
+          type: 'string',
+          description: 'Only the requests inside this product.',
+        },
+      },
+      required: ['decision'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          decided: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string' },
+                status: { type: 'string' },
+                from_method: { type: 'string' },
+                from_path: { type: 'string' },
+                to_method: { type: 'string' },
+                to_path: { type: 'string' },
+              },
+              required: ['id', 'status'],
+            },
+          },
+          skipped: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string' },
+                reason: { type: 'string' },
+              },
+              required: ['id', 'reason'],
+            },
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['project', 'decided', 'skipped', 'warnings'],
+      },
+      render: (_args, value) => {
+        const result = value as {
+          decided: Array<{ id: string; status: string }>
+          skipped: Array<{ id: string; reason: string }>
+        }
+        const decided = result.decided
+          .map((proposal) => `  ${proposal.id} → ${proposal.status}`)
+          .join('\n')
+        const skipped = result.skipped.length
+          ? `\n  跳过:\n${result.skipped.map((proposal) => `  ${proposal.id}: ${proposal.reason}`).join('\n')}`
+          : ''
+        return [{ type: 'text', text: `决定了 ${result.decided.length} 个连接申请\n${decided}${skipped}` }]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const decision = str(input.decision).trim().toLowerCase()
+      if (decision !== 'approved' && decision !== 'rejected') {
+        throw new Error('decision must be approved or rejected')
+      }
+      const ids = Array.isArray(input.ids) ? input.ids.map((id) => String(id)) : []
+      const result = await context.service.decideProposals(root, ids, decision, {
+        all: bool(input.all),
+        product: trimmed(input.product),
+      })
+      return {
+        project: {
+          id: result.project.id,
+          name: result.project.name,
+          root_path: result.project.rootPath,
+        },
+        decided: result.decided.map((proposal) => ({
+          id: proposal.id,
+          status: proposal.status,
+          from_method: proposal.from.method,
+          from_path: proposal.from.path,
+          to_method: proposal.to.method,
+          to_path: proposal.to.path,
+        })),
+        skipped: result.skipped.map((proposal) => ({
+          id: proposal.id,
+          reason: proposal.reason,
+        })),
+        warnings: [
+          ...(guessed ? [`the repository was guessed: ${root}`] : []),
+          ...result.warnings,
+        ],
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Decide the chain link requests',
+      kind: 'other',
+      rawInput: str((args as { decision?: string })?.decision),
+    }),
+  }
+
   const disposers: (() => void)[] = []
   try {
     disposers.push(ctx.tools.register(catalog))
     disposers.push(ctx.tools.register(analyze))
+    disposers.push(ctx.tools.register(analyzeProject))
+    disposers.push(ctx.tools.register(chains))
+    disposers.push(ctx.tools.register(chain))
+    disposers.push(ctx.tools.register(seams))
+    disposers.push(ctx.tools.register(proposeLink))
+    disposers.push(ctx.tools.register(proposals))
+    disposers.push(ctx.tools.register(decideProposals))
     disposers.push(ctx.tools.register(resolve))
     disposers.push(ctx.tools.register(paths))
     disposers.push(ctx.tools.register(confirm))

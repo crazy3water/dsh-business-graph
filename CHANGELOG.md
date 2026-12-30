@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-30
+
+The plugin now carries the chains. The nine tools answered "what does this
+product expose"; these seven answer "what does this product do, step by
+step, and where was it cut in two".
+
+### Added
+
+- **`business_analyze_project`** — reads a whole project into the graph in one
+  call, instead of one call per entry. A repository nobody knows yet gets
+  into the graph in a single step; the page routes of a front end stay out
+  unless they are asked for.
+- **`business_chains`** — the business lines of the project: the entries of
+  one product, in the order the seams give, and the entries that belong to no
+  line yet.
+- **`business_chain`** — one line in full: its steps in order, the code behind
+  every step, the rules that were written down and the parts nobody knows yet.
+- **`business_seams`** — the pairs of entries that look like one thing and are
+  not joined yet: two that touch the same data, two that reach each other in
+  code, two that share a file, two steps of one line with nothing between
+  them. The tool points; it does not judge.
+- **`business_propose_link`** — asks for two lines to be joined. The request
+  waits for a person: a wrong join is worse than a missing one.
+- **`business_proposals`** — the requests that are waiting for a decision, and
+  the ones that were decided.
+- **`business_decide_proposals`** — approves or rejects them. A rejected pair
+  is not asked about again.
+
+### Changed
+
+- **The core is `business-graph@^0.2.5`** — it reads a whole project in one
+  pass and keeps everything an entry already had.
+
 ## [0.1.1] - 2026-12-30
 
 Two settings that decide how the plugin talks to CodeGraph.
