@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-31
+
+The tool stops guessing and starts asking.
+
+### Removed
+
+- **`business_bind` is gone** — the runtime binding asked for a fact about the
+  data and then paired the entries that share it. What CodeGraph already
+  links (the call chain inside one process) is a fact; what crosses a process
+  is not, and two entries that are one business usually sit in two
+  repositories. The agent states that relation with a reason
+  (`business_propose_link`) and it waits for a decision, like every other
+  request.
+
+### Added
+
+- **`business_describe`** — name a boundary: the business chain it belongs
+  to, the name the product gives it, one line of summary. The analysis said
+  what the code does; this says what the business calls it, and the chain
+  view reads both.
+- **`business_boundary`** — the doors the code index does not know: an RPC
+  service, a queue consumer, a scheduled job. The rules live in the
+  repository, in `.business-graph/boundaries.yaml`, next to the code they
+  talk about.
+
+### Changed
+
+- **The core is `business-graph@^0.3.0`** — the model changed: a boundary is
+  the start of a chain, and the runtime bindings are gone.
+- **The coverage map counts the chain, not the sources** — the fifth
+  dimension is now the relations between boundaries that are confirmed facts,
+  and the gap code is `candidate_links` instead of `candidate_sources`.
+- **The seams say `code` or `missing`** — a `data` seam, which meant "these
+  two touch the same file", is gone with the bindings.
+
 ## [0.1.3] - 2026-12-30
 
 The plugin now carries the chains. The nine tools answered "what does this

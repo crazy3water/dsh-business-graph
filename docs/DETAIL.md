@@ -28,7 +28,7 @@
 宿主侧与浏览器侧之间只走 IPC 路由，不共享内存对象：
 
 ```text
-POST /api/dsh-business-graph/{state,projects,catalog,analyze,resolve,paths,graph,graph-html,confirm,bind,bindings,review,coverage,export,client-log}
+POST /api/dsh-business-graph/{state,projects,catalog,analyze,resolve,paths,graph,graph-html,confirm,review,coverage,export,client-log}
 ```
 
 宿主侧的运行时依赖只有 Node 内建模块：插件装进 profile 之后解析不到 `@deepseek-ai/*`，所以这些包一律 `import type`，由打包器擦掉。核心引擎在构建期被打进 `lib/index.js`，所以装好的插件**没有任何运行时 npm 依赖**。
@@ -74,42 +74,38 @@ rule ──evidenced_at──▶ decision ◀──contains── symbol
 
 文档格式版本：`GRAPH_FORMAT_VERSION = 2`（v2 新增 `entry_contains_decision` 边：代码里没有链到的判断点，直接挂在入口下面）。
 
-### 3.1 运行时绑定：由数据决定的关系
+### 3.1 边界规则：索引看不到的那些门
 
-有一类关系，代码里**看不出来**：代码只说「读配置，然后逐条跑规则」，而配置里到底有哪些规则、每条是什么类型，落在表里、文件里或者一个服务里。这是静态分析拿不到的事实。
+代码索引认得 HTTP 路由，认不得 RPC 服务、队列消费者和定时任务。后者由**边界规则**描述，写在仓库里的 `.business-graph/boundaries.yaml`——跟它描述的代码放在一起，跟着代码一起评审和进版本库：
 
-所以图谱里有第二类知识，叫**运行时绑定**（runtime binding），它不是规则，是规则之外的那种「装配关系」：
-
-```text
-{ site, source, targets[], evidence[], mode, status }
+```yaml
+version: 1
+rules:
+  - name: rpc-classes
+    kind: rpc            # http | rpc | mq | job | other
+    scope: class         # class | method
+    match:
+      annotations: ['@RPC', '@DubboService']
+      path: '**/rpc/**'
+    identity: '{package}.{class}#{method}'
+    chain: '订单'
 ```
 
-| 字段 | 是什么 |
-| --- | --- |
-| `site` | 代码里发生这件事的位置：`file` + `line` + 可选的 `symbol` |
-| `source` | 决定走向的数据：`kind`（table / file / config / api / human）+ `name` + 一句人话说明 |
-| `targets` | 这个站点**可能**把控制交给哪些实现（`file` + `line` + `symbol` + 中文标签） |
-| `mode` | `dispatch`（派发到多个实现之一）/ `read`（读）/ `write`（写） |
-| `evidence[]` | 这个结论凭什么成立：`query`（查库结果）/ `doc`（文档）/ `human`（人说的）/ `inference`（推断） |
-| `status` | `candidate` / `confirmed`——和人确认过的规则一样，绑定也分「已被接受」和「待确认」 |
+规则说「在这些文件里，带这个注解的符号是这类门」。核心的命令行 `business-graph boundary list|add|rm` 读写它，插件的 `business_boundary` 工具读写它。
 
-它在图上长这样：
+### 3.2 跨边界的连接：link
+
+两个入口常常是一件事，而它们多半不在同一个仓库里：一个写进去、另一个读出来；一个命中了、另一个去下单。中间隔着队列、隔着表、隔着一次服务调用——静态分析看不见，也不该猜。
+
+所以这类关系由人（或 AI）说出来，并等一个人来批：
 
 ```text
-entry(GET  /api/rules) ──entry_reads_resource──▶ resource(table:rules)
-entry(POST /api/rules) ──entry_writes_resource─▶ resource(table:rules)
-                                      │
-symbol(_evaluate_rule) ──symbol_reads_resource──▶ resource(table:rules)
-        │
-        └──decision(_evaluate_rule:1092) ──decision_dispatches_to──▶ symbol(_match_strategy)
-                                                                    symbol(_evaluate_ladder)
+{ fromChain, toChain, reason, evidence[], status }
 ```
 
-关键点：**一个 `resource` 节点把「写数据的入口」和「读数据的入口」连了起来**——哪怕没有任何一行代码调用另一个入口。这就是「两个方法靠数据库配置衔接」在图上的形状。
+申请先落在 `chain_link_proposals` 表里（`candidate`），批过才是 `confirmed`，驳回过的组合被记住、以后不再提出来。`business_propose_link` 提出申请，`business_proposals` 看有哪些在等，`business_decide_proposals` 批或驳。
 
-证据规则和规则一样：**没有证据的关系不是知识，是猜测**。绑定必须带证据（一次查询、一份文档或一个人的回答），证据跟着绑定一起存、一起画，人不接受就一直是 `candidate`。
-
-绑定不改变静态分析的能力边界：它说明「数据在决定、控制权交到哪儿」，不说明「某次请求真的走了那条路」。后者仍然属于动态层。
+图谱里画成 `link` 边；`business_seams` 列出的断点里，`code` 是代码上本来就挨着的，`missing` 是同一条链上相邻两步之间还什么都没有。
 
 ## 4. 存储布局
 
@@ -129,7 +125,7 @@ symbol(_evaluate_rule) ──symbol_reads_resource──▶ resource(table:rules
 | `api_profiles` | 一个产品入口的档案，**唯一键 (project_id, method, path)**；规则、调用链、依赖、契约、候选分支等形状存成 JSON 列 |
 | `api_evidence` | 一行「规则 → 代码位置」，让「这条规则住在哪个文件」可以直接查 |
 | `api_profiles_fts` | FTS5 全文索引（trigram 分词），供需求评估检索 |
-| `api_bindings` | 一行运行时绑定：站点、数据、目标实现、证据、模式、状态；按 (project, method, path) 和 (project, source_kind, source_name) 建索引 |
+| `chain_link_proposals` | 一行跨边界连接申请：两条链、理由、证据、状态；按 (project, from_chain, to_chain) 建索引 |
 | `aliases` | 业务词 → 节点的别名，**唯一键 (project_id, normalized, target_id)** |
 | `audit` | 写入审计 |
 
@@ -152,7 +148,7 @@ symbol(_evaluate_rule) ──symbol_reads_resource──▶ resource(table:rules
 
 这条规则是整套系统的地基：图谱的价值全在「每条知识都能被追回代码」上。
 
-运行时绑定遵循同一条地基，只是证据的形态不同：规则的证据是**代码行**，绑定的证据是**运行时事实**——一次查询的结果、一份配置文档、或者一个人的回答：
+跨边界的连接申请也带着证据，只是证据的形态不同：规则的证据是**代码行**，申请的证据是**事实**——一次查询的结果、一份配置文档、或者一个人的回答：
 
 | evidence kind | 是什么 | 例子 |
 | --- | --- | --- |
@@ -161,7 +157,7 @@ symbol(_evaluate_rule) ──symbol_reads_resource──▶ resource(table:rules
 | `human` | 人给的答案 | 「张工确认这条配置由运营在后台维护」 |
 | `inference` | 从上面几项推出来的结论 | 「所以 `_evaluate_rule` 会走到 `_evaluate_ladder`」 |
 
-`inference` 是最弱的一种证据，它必须和别的证据一起出现——单独一条 `inference` 的绑定不会被人轻易当成事实。
+`inference` 是最弱的一种证据，它必须和别的证据一起出现——单独一条 `inference` 的申请不会被人轻易当成事实。
 
 ## 6. 需求评估闭环
 
@@ -178,21 +174,23 @@ catalog ──▶ analyze ──▶ confirm ──▶ resolve ──▶ paths
 4. **`business_resolve`**：把产品经理嘴里的话（「额度上限」）解析成图里的节点——入口、规则、代码位置。解析不到就说明图谱还没学到这个词，先 `alias` 给它起个业务名。
 5. **`business_paths`**：评估影响。按词找到受影响的入口，对每个入口返回：已经写下来的规则（带证据）、**还没有规则覆盖的决策点**（每个带 `文件:行号`）、知识缺口，以及一个粗略的工作量等级。
 
-上面这条链覆盖的是「代码能看见的关系」。当产品的形状是**由数据装配**的（规则在表里、代码只有实现类），静态分析走到分派点就断了，这时走另一条支线：
+上面这条链覆盖的是「代码能看见的关系」。当两个入口其实是一件事、而它们不在同一个仓库里（一个写进去、另一个读出来；一个命中了、另一个去下单），代码里没有一根线连着它们，这时走另一条支线：
 
 ```text
-query ──▶ business_bind ──▶ resource node ──▶ 两个入口连在一起
- 拿到数据     说出关系         图上多一个节点
+reading ──▶ business_propose_link ──▶ proposal ──▶ 人来批 ──▶ 两个入口连在一起
+ 读懂了关系      说出理由并请求         等决定
 ```
 
-`business_bind` 不负责拿到数据——那是 AI 自己的本事（连库、读配置、问人）。它负责把「代码里的站点 + 决定走向的数据 + 可能交给的实现 + 证据」写成图谱里一条可检索、可核对的关系。
+这条支线不问工具要数据，它问人（或 AI）：「这两个是一件事吗，为什么」。回答带理由、带证据，先存成候选项，批过才连上。驳回过的组合被记住，不再提第二次。
+
+索引里看不到的那扇门（RPC、队列、定时任务）由 `business_boundary` 写进仓库里的 `.business-graph/boundaries.yaml`。
 
 工作量等级是算出来的，不是判断出来的：`low` / `medium` / `high` 由文件数、符号数、未覆盖决策点数和已知规则数换算。
 
 核心的命令行是同一套能力的无头版本：
 
 ```text
-business-graph init|catalog|analyze|resolve|paths|confirm|bind|bindings|alias|aliases|list|export
+business-graph init|catalog|analyze|describe|resolve|paths|confirm|review|coverage|boundary|chains|chain|seams|propose|proposals|approve|reject|alias|aliases|list|export|uninit
 ```
 
 ## 6.1 评审一轮：把候选项变成知识
@@ -239,7 +237,7 @@ business_review({
 | `capability` | 这个入口在产品语言里有没有名字 | 档案有 `title` 就算有 |
 | `rules` | 这个入口有没有写下来的业务规则 | 规则条数 |
 | `decisions` | 做决定的地方有多少被看过 | 决策点全集里被确认 / 被否决 / 没看过 |
-| `sources` | 数据驱动的关系有多少被确认 | 运行时绑定的确认比例 |
+| `chain` | 跨边界的关系有多少被确认 | 连接申请里已批的比例 |
 
 决策点全集 = 候选点 ∪ 规则证据点 ∪ **已评审点**。最后一项是后加的：有人判定过、但分析没提到的点也算数——这正是「先有知识、后有分析」的情况。
 
@@ -274,7 +272,7 @@ business_review({
 | 情况 | 表现 | 原因 |
 | --- | --- | --- |
 | 分支是否真的走到 | 工具只说「代码在这里做决定」，不说「这次请求走了哪条」 | 动态层（准备报文、真跑、观察）没有实现；先让静态侧可靠 |
-| 数据决定的关系 | 静态分析走到分派点就断了；要用 `business_bind` 把站点、数据、目标和证据补上 | 工具拿不到运行时那份数据；能拿到数据的是 AI（连库）或人 |
+| 跨边界的关系 | 两个入口其实是一件事（共用一张表、一个的结果喂给另一个），代码里没有一根线连着；要用 `business_propose_link` 说出理由，再等一个人来批 | 工具不猜跨仓库的事实；知道的是 AI（读过两边代码）或人 |
 | 决策候选有噪音 | `if` / `case` / 三元按启发式挑，明显的技术条件被过滤掉，但仍然有噪音 | 「这行是不是业务规则」需要人确认，所以图谱里保留 `candidate` 和 `confirmed` 两种状态 |
 | 没有 CodeGraph 索引 | 工具返回 `codegraph_initialized: false` 并提示先 `codegraph init` | 插件不自己建索引；索引是 CodeGraph 的职责 |
 | 索引落后于工作区 | 分析结果带 warning，提醒先 `codegraph sync` | 索引和源码是两个时钟，必须说清楚 |

@@ -294,7 +294,7 @@ export interface CoverageDecisionsWire {
 }
 
 /** How many of the data-driven relations are confirmed facts. */
-export interface CoverageSourcesWire {
+export interface CoverageLinksWire {
   total: number
   confirmed: number
 }
@@ -307,7 +307,7 @@ export interface CoverageRowWire {
   state: 'confirmed' | 'draft' | 'blank'
   rules: number
   decisions: CoverageDecisionsWire
-  sources: CoverageSourcesWire
+  links: CoverageLinksWire
   has_capability: boolean
   gaps: string[]
 }
@@ -320,8 +320,8 @@ export interface CoverageTotalsWire {
   decisions: number
   reviewed_decisions: number
   dismissed_decisions: number
-  bindings: number
-  confirmed_bindings: number
+  links: number
+  confirmed_links: number
 }
 
 /**

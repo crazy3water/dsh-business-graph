@@ -140,13 +140,14 @@ describe('the plugin on the host', () => {
       assert.deepEqual(names, [
         'business_analyze',
         'business_analyze_project',
-        'business_bind',
+        'business_boundary',
         'business_catalog',
         'business_chain',
         'business_chains',
         'business_confirm',
         'business_coverage',
         'business_decide_proposals',
+        'business_describe',
         'business_graph',
         'business_paths',
         'business_proposals',
@@ -169,8 +170,6 @@ describe('the plugin on the host', () => {
         'projects',
         'catalog',
         'analyze',
-        'bind',
-        'bindings',
         'graph',
         'review',
         'coverage',
@@ -188,7 +187,7 @@ describe('the plugin on the host', () => {
 
   it('takes the tools off the host when it is unloaded', async () => {
     const context = await startPlugin()
-    assert.equal(context.registered.length, 16)
+    assert.equal(context.registered.length, 17)
     context.unload()
     assert.equal(context.registered.length, 0)
     assert.equal(context.routes.length, 0)
@@ -276,7 +275,7 @@ describe('the routes the sidebar calls', () => {
       assert.equal(row.decisions.unreviewed, 3)
       assert.deepEqual(
         envelope.value.dimensions.map((dimension) => dimension.key),
-        ['entry', 'capability', 'rules', 'decisions', 'sources'],
+        ['entry', 'capability', 'rules', 'decisions', 'chain'],
       )
 
       // The warnings travel as codes, so the panel can say them in the

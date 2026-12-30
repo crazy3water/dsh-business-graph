@@ -22,7 +22,7 @@ import {
   resolveTerm,
   tracePaths,
 } from 'business-graph'
-import type { BindingEvidenceKind, RuleKind } from 'business-graph'
+import type { RuleKind } from 'business-graph'
 
 import type { GraphContext } from './context'
 import { resolveRoot } from './context'
@@ -248,64 +248,6 @@ export function registerGraphRoutes(ctx: Context, context: GraphContext): void {
     })
   })
 
-  registerRoute(ctx, 'bind', 'bind', (body) => {
-    const input = (body ?? {}) as Record<string, unknown>
-    const root = optionalString(input.projectRoot ?? input.project_root)
-    const siteFile = requireString(input.siteFile ?? input.site_file, 'siteFile')
-    const sourceName = requireString(input.sourceName ?? input.source_name, 'sourceName')
-    const source = (input.source ?? {}) as Record<string, unknown>
-    const site = (input.site ?? {}) as Record<string, unknown>
-    const targets = Array.isArray(input.targets)
-      ? (input.targets as Array<Record<string, unknown>>).map((target) => ({
-          file: String(target.file ?? ''),
-          line: Number(target.line ?? 0),
-          ...(target.symbol ? { symbol: String(target.symbol) } : {}),
-          ...(target.label ? { label: String(target.label) } : {}),
-        }))
-      : []
-    const evidence = Array.isArray(input.evidence)
-      ? (input.evidence as Array<Record<string, unknown>>).map((item) => ({
-          kind: (String(item.kind ?? 'query') as BindingEvidenceKind),
-          detail: String(item.detail ?? ''),
-          at: new Date().toISOString(),
-        }))
-      : []
-    const { root: resolved } = resolveRoot(context, root)
-    return context.service.bind(resolved, {
-      method: optionalString(input.method),
-      path: optionalString(input.path),
-      mode: (optionalString(input.mode) ?? 'dispatch') as never,
-      site: {
-        file: siteFile,
-        line: Number(site.line ?? input.site_line ?? 0),
-        ...(site.symbol ? { symbol: String(site.symbol) } : {}),
-      },
-      source: {
-        kind: String(source.kind ?? input.source_kind ?? 'table') as never,
-        name: sourceName,
-        ...(source.detail ?? input.source_detail
-          ? { detail: String(source.detail ?? input.source_detail) }
-          : {}),
-      },
-      targets,
-      evidence,
-      status: (optionalString(input.status) ?? 'candidate') as 'candidate' | 'confirmed',
-    })
-  })
-
-  registerRoute(ctx, 'bindings', 'bindings', (body) => {
-    const input = (body ?? {}) as Record<string, unknown>
-    const root = optionalString(input.projectRoot ?? input.project_root)
-    const { root: resolved } = resolveRoot(context, root)
-    return {
-      bindings: context.service.listBindings(resolved, {
-        method: optionalString(input.method),
-        path: optionalString(input.path),
-        sourceName: optionalString(input.sourceName ?? input.source_name),
-      }),
-    }
-  })
-
   registerRoute(ctx, 'review', 'review', (body) => {
     const input = (body ?? {}) as Record<string, unknown>
     const method = requireString(input.method, 'method').toUpperCase()
@@ -387,9 +329,9 @@ export function registerGraphRoutes(ctx: Context, context: GraphContext): void {
           dismissed: row.decisions.dismissed,
           unreviewed: row.decisions.unreviewed,
         },
-        sources: {
-          total: row.sources.total,
-          confirmed: row.sources.confirmed,
+        links: {
+          total: row.links.total,
+          confirmed: row.links.confirmed,
         },
         has_capability: row.hasCapability,
         gaps: row.gaps,
@@ -401,8 +343,8 @@ export function registerGraphRoutes(ctx: Context, context: GraphContext): void {
         decisions: map.totals.decisions,
         reviewed_decisions: map.totals.reviewedDecisions,
         dismissed_decisions: map.totals.dismissedDecisions,
-        bindings: map.totals.bindings,
-        confirmed_bindings: map.totals.confirmedBindings,
+        links: map.totals.links,
+        confirmed_links: map.totals.confirmedLinks,
       },
       warnings: map.warnings.map((warning) => ({
         code: warning.code,

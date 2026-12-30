@@ -15,7 +15,6 @@
  *   `business_resolve`         — what does this business word mean in the code?
  *   `business_paths`           — what would a change on this word touch?
  *   `business_confirm`         — what did we learn, and where does it live in code?
- *   `business_bind`            — what does the data decide that the code cannot say?
  *   `business_review`          — which of these places carry a rule, and which do not?
  *   `business_coverage`        — what does the team know, and what is still dark?
  *   `business_graph`           — what is the whole picture?
@@ -31,10 +30,10 @@
  * there?" It answers with the rules that are already written down, the
  * decision points that have no rule yet, and the size of the change.
  *
- * `business_bind` is the one that reaches past the code: the places where the
- * product is assembled by data (a table of rules, a file of formulas) are
- * invisible to a static analyser, and only somebody who can reach that data
- * can say what it holds.
+ * `business_propose_link` is the one that reaches past the code: two entries
+ * that are one business — one hands its result to the other across a queue, a
+ * table, another repository — are invisible to a static analyser, and only
+ * somebody who knows the product can say so.
  *
  * `business_review` and `business_coverage` close the loop. Reviewing is the
  * handover: somebody reads the code and judges every place where it decides,
@@ -49,12 +48,19 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 
 import {
+  BOUNDARY_KINDS,
+  boundaryRulesPath,
   buildGraph,
   confirmTerm,
+  describeBoundaryRule,
+  loadBoundaryRules,
   readCandidateSource,
   resolveTerm,
+  saveBoundaryRules,
   tracePaths,
 } from 'business-graph'
+
+import type { BoundaryRule } from 'business-graph'
 
 import type { GraphContext } from './context'
 import { resolveRoot } from './context'
@@ -1003,276 +1009,310 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
     }),
   }
 
-  const bind: ToolDefinition = {
-    name: 'business_bind',
+  const describe: ToolDefinition = {
+    name: 'business_describe',
     description:
-      'Record one relation that the code alone cannot show: the place where the ' +
-      'product is assembled by data instead of by code. The code says "read the ' +
-      'configuration, then run every rule it names"; which rules that is lives ' +
-      'in a table, a file or a service — a fact only a runtime can supply. Use ' +
-      'this tool after you have queried that data (or asked a person): name the ' +
-      'site in code, the data that decides, the implementations the site may ' +
-      'hand the control to, and the evidence behind the claim. The graph then ' +
-      'connects the entry that writes the data to the entry that reads it.',
+      'Write down what a boundary is: the business chain it belongs to, the ' +
+      'name the product gives it and a one-line summary. The analysis says ' +
+      'what the code does; this says what the business calls it. The chain ' +
+      'view reads both, so a step shows the code behind it and the name in ' +
+      'front of it. Use it when you have read the code and know what the ' +
+      'entry is called in the product’s language — a name in the product ' +
+      'language is what puts the entry into a chain.',
     parameters: {
       type: 'object',
       properties: {
-        method: {
-          type: 'string',
-          description: 'HTTP method of the entry the relation belongs to. Optional.',
-        },
-        path: {
-          type: 'string',
-          description: 'Route path of the entry the relation belongs to. Optional.',
-        },
-        mode: {
-          type: 'string',
-          enum: ['dispatch', 'read', 'write'],
-          description:
-            'What the site does with the data. `dispatch` (default) means the ' +
-            'site hands the control to one of several implementations; `read` ' +
-            'and `write` mean the data is read or written there.',
-        },
-        site_file: {
+        method: { type: 'string', description: 'HTTP method of the entry.' },
+        path: { type: 'string', description: 'Route path of the entry.' },
+        chain: {
           type: 'string',
           description:
-            'Repository-relative path of the file where the relation happens, ' +
-            'e.g. `backend/app/factors/registry.py`.',
+            'The business chain the entry belongs to, e.g. "监控规则". Entries ' +
+            'that carry the same chain name are one business line.',
         },
-        site_line: {
-          type: 'number',
-          description: '1-based line of the site inside the file.',
-        },
-        site_symbol: {
+        title: {
           type: 'string',
-          description: 'Name of the function around the site, when it is known.',
+          description: 'The name the product gives the entry, e.g. "读取监控规则".',
         },
-        source_kind: {
+        summary: {
           type: 'string',
-          enum: ['table', 'file', 'config', 'api', 'human'],
-          description:
-            'What kind of thing holds the data: a database table, a file, a ' +
-            'configuration entry, another service, or a person.',
-        },
-        source_name: {
-          type: 'string',
-          description:
-            'Name of the table, file, configuration entry or service — the ' +
-            'thing the site reads. This is what connects two entries.',
-        },
-        source_detail: {
-          type: 'string',
-          description: 'What the source holds, in the product’s language.',
-        },
-        targets: {
-          type: 'array',
-          description:
-            'The implementations the site may end up in. Empty when the site ' +
-            'only reads the data.',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              file: { type: 'string' },
-              line: { type: 'number' },
-              symbol: { type: 'string' },
-              label: { type: 'string' },
-            },
-            required: ['file'],
-          },
-        },
-        evidence: {
-          type: 'array',
-          description:
-            'How we know. A binding without evidence stays a guess, so this ' +
-            'should say what was run or what was said.',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              kind: {
-                type: 'string',
-                enum: ['query', 'human', 'doc', 'inference'],
-              },
-              detail: { type: 'string' },
-            },
-            required: ['kind', 'detail'],
-          },
-        },
-        status: {
-          type: 'string',
-          enum: ['candidate', 'confirmed'],
-          description:
-            '`candidate` (default) until a person has confirmed the fact.',
+          description: 'One sentence: what the entry does for the caller.',
         },
         project_root: {
           type: 'string',
           description: 'Absolute path of the repository. Optional.',
         },
       },
-      required: ['site_file', 'source_name'],
+      required: ['method', 'path'],
     },
     output: {
       schema: {
         type: 'object',
         additionalProperties: false,
         properties: {
-          binding_id: { type: 'string' },
+          profile_id: { type: 'string' },
           method: { type: 'string' },
           path: { type: 'string' },
-          mode: { type: 'string' },
+          title: { type: 'string' },
+          summary: { type: 'string' },
+          chain: { type: 'string' },
           status: { type: 'string' },
-          site: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              file: { type: 'string' },
-              line: { type: 'number' },
-              symbol: { type: 'string' },
-            },
-            required: ['file'],
-          },
-          source: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              kind: { type: 'string' },
-              name: { type: 'string' },
-              detail: { type: 'string' },
-            },
-            required: ['kind', 'name'],
-          },
-          targets: {
+          changed: {
             type: 'array',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              properties: {
-                file: { type: 'string' },
-                line: { type: 'number' },
-                symbol: { type: 'string' },
-                label: { type: 'string' },
-              },
-              required: ['file'],
-            },
+            items: { type: 'string' },
+            description: 'Which parts of the description actually changed.',
           },
-          entry_known: { type: 'boolean' },
-          warnings: { type: 'array', items: { type: 'string' } },
         },
-        required: [
-          'binding_id',
-          'method',
-          'path',
-          'mode',
-          'status',
-          'site',
-          'source',
-          'targets',
-          'entry_known',
-          'warnings',
-        ],
+        required: ['profile_id', 'method', 'path', 'title', 'summary', 'chain', 'status', 'changed'],
       },
       render: (_args, value) => {
         const row = value as {
           method: string
           path: string
-          mode: string
-          status: string
-          site: { file: string; line?: number }
-          source: { kind: string; name: string }
-          targets: Array<{ file: string; line?: number }>
-          entry_known: boolean
-          warnings: string[]
+          title: string
+          chain: string
+          changed: string[]
         }
-        const warnings = row.warnings.length ? `\nWarnings:\n- ${row.warnings.join('\n- ')}` : ''
-        const entry = `${row.method || '-'} ${row.path || '-'}`.trim()
         return [
           {
             type: 'text',
             text:
-              `已记录运行时绑定 ${row.source.kind} ${row.source.name}\n` +
-              `  入口: ${entry} — ${row.mode}, ${row.status}\n` +
-              `  站点: ${row.site.file}:${row.site.line ?? 0}\n` +
-              `  实现: ${row.targets.map((target) => `${target.file}:${target.line ?? 0}`).join(', ') || '(none yet)'}` +
-              warnings,
+              `已描述 ${row.method} ${row.path}\n` +
+              `  名称: ${row.title || '—'}\n` +
+              `  业务链: ${row.chain || '—'}\n` +
+              (row.changed.length > 0 ? `  改动: ${row.changed.join(', ')}` : '  改动: 无'),
           },
         ]
       },
     },
     async execute(args) {
       const input = (args ?? {}) as Record<string, unknown>
-      const siteFile = str(input.site_file).trim()
-      const sourceName = str(input.source_name).trim()
-      if (!siteFile) throw new Error('business_bind requires site_file')
-      if (!sourceName) throw new Error('business_bind requires source_name')
-
-      const targets = Array.isArray(input.targets)
-        ? (input.targets as Array<Record<string, unknown>>).map((target) => ({
-            file: str(target.file).trim(),
-            line: num(target.line) ?? 0,
-            ...(trimmed(target.symbol) ? { symbol: trimmed(target.symbol) } : {}),
-            ...(trimmed(target.label) ? { label: trimmed(target.label) } : {}),
-          }))
-        : []
-      const evidence = Array.isArray(input.evidence)
-        ? (input.evidence as Array<Record<string, unknown>>).map((item) => ({
-            kind: (str(item.kind).trim() || 'query') as never,
-            detail: str(item.detail).trim(),
-            at: new Date().toISOString(),
-          }))
-        : []
+      const method = str(input.method).trim().toUpperCase()
+      const path = str(input.path).trim()
+      if (!method) throw new Error('business_describe requires method')
+      if (!path) throw new Error('business_describe requires path')
 
       const { root } = resolveRoot(context, str(input.project_root))
-      const result = context.service.bind(root, {
-        method: trimmed(input.method),
-        path: trimmed(input.path),
-        mode: (trimmed(input.mode) ?? 'dispatch') as never,
-        site: {
-          file: siteFile,
-          line: num(input.site_line) ?? 0,
-          symbol: trimmed(input.site_symbol),
-        },
-        source: {
-          kind: (trimmed(input.source_kind) ?? 'table') as never,
-          name: sourceName,
-          detail: trimmed(input.source_detail),
-        },
-        targets,
-        evidence,
-        status: (trimmed(input.status) ?? 'candidate') as 'candidate' | 'confirmed',
+      const result = context.service.describe(root, {
+        method,
+        path,
+        chain: trimmed(input.chain),
+        title: trimmed(input.title),
+        summary: trimmed(input.summary),
       })
+      const profile = result.profile
 
       return {
-        binding_id: result.binding.id,
-        method: result.binding.method,
-        path: result.binding.path,
-        mode: result.binding.mode,
-        status: result.binding.status,
-        site: {
-          file: result.binding.site.file,
-          line: result.binding.site.line,
-          ...(result.binding.site.symbol ? { symbol: result.binding.site.symbol } : {}),
-        },
-        source: {
-          kind: result.binding.source.kind,
-          name: result.binding.source.name,
-          ...(result.binding.source.detail ? { detail: result.binding.source.detail } : {}),
-        },
-        targets: result.binding.targets.map((target) => ({
-          file: target.file,
-          line: target.line,
-          ...(target.symbol ? { symbol: target.symbol } : {}),
-          ...(target.label ? { label: target.label } : {}),
-        })),
-        entry_known: result.entryKnown,
-        warnings: result.warnings,
+        profile_id: profile.id,
+        method: profile.method,
+        path: profile.path,
+        title: profile.title,
+        summary: profile.summary,
+        chain: profile.product,
+        status: profile.status,
+        changed: Object.entries(result.changed)
+          .filter(([, value]) => value)
+          .map(([key]) => key),
       }
     },
     presentCall: (args) => ({
       card: 'generic',
-      title: 'Bind runtime relation',
+      title: 'Describe the business boundary',
       kind: 'other',
-      rawInput: str((args as { source_name?: string })?.source_name),
+      rawInput: str((args as { path?: string })?.path),
+    }),
+  }
+
+  const boundary: ToolDefinition = {
+    name: 'business_boundary',
+    description:
+      'The doors of this repository that the code index does not know: an RPC ' +
+      'service, a queue consumer, a scheduled job. A rule says how to ' +
+      'recognise them — the annotation they carry, the path they live in, the ' +
+      'shape of their name — and the rules live in the repository, in ' +
+      '.business-graph/boundaries.yaml, next to the code they talk about. ' +
+      'Use it after reading the code and recognising a door the index missed.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'add', 'remove'],
+          description: 'What to do with the rules. "list" reads them.',
+        },
+        name: {
+          type: 'string',
+          description: 'The name of the rule, e.g. "rpc-classes".',
+        },
+        kind: {
+          type: 'string',
+          enum: [...BOUNDARY_KINDS],
+          description: 'What kind of door this is.',
+        },
+        annotation: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Annotations the symbol carries, e.g. ["@RPC"].',
+        },
+        glob: {
+          type: 'string',
+          description: 'The path the symbol lives in, e.g. "**/rpc/**".',
+        },
+        symbol: {
+          type: 'string',
+          description: 'The shape of the name of the symbol, e.g. "run_*".',
+        },
+        scope: {
+          type: 'string',
+          enum: ['class', 'method'],
+          description: 'Whether the rule names a class or a method.',
+        },
+        identity: {
+          type: 'string',
+          description:
+            'How the boundary is addressed, e.g. "{package}.{class}#{method}".',
+        },
+        chain: {
+          type: 'string',
+          description: 'The business chain the boundary starts, e.g. "订单".',
+        },
+        title: {
+          type: 'string',
+          description: 'The name the product gives the boundary.',
+        },
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+      },
+      required: ['action'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          action: { type: 'string' },
+          file: { type: 'string', description: 'Where the rules live.' },
+          rules: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                name: { type: 'string' },
+                kind: { type: 'string' },
+                scope: { type: 'string' },
+                annotations: { type: 'array', items: { type: 'string' } },
+                path: { type: 'string' },
+                symbol: { type: 'string' },
+                identity: { type: 'string' },
+                chain: { type: 'string' },
+                title: { type: 'string' },
+              },
+              required: ['name', 'kind'],
+            },
+          },
+        },
+        required: ['action', 'file', 'rules'],
+      },
+      render: (_args, value) => {
+        const row = value as { action: string; file: string; rules: Array<{ name: string }> }
+        const lines = row.rules.map((rule) => `  - ${rule.name}`)
+        return [
+          {
+            type: 'text',
+            text:
+              `${row.action} → ${row.file}\n` +
+              (lines.length > 0 ? lines.join('\n') : '  （没有边界规则）'),
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const action = str(input.action).trim() || 'list'
+      const { root } = resolveRoot(context, str(input.project_root))
+      const file = boundaryRulesPath(root)
+
+      if (action === 'list') {
+        const rules = loadBoundaryRules(root)
+        return {
+          action,
+          file,
+          rules: rules.map((rule) => ({
+            name: rule.name,
+            kind: rule.kind,
+            ...(rule.scope ? { scope: rule.scope } : {}),
+            ...(rule.match?.annotations ? { annotations: rule.match.annotations } : {}),
+            ...(rule.match?.path ? { path: rule.match.path } : {}),
+            ...(rule.match?.symbol ? { symbol: rule.match.symbol } : {}),
+            ...(rule.identity ? { identity: rule.identity } : {}),
+            ...(rule.chain ? { chain: rule.chain } : {}),
+            ...(rule.title ? { title: rule.title } : {}),
+          })),
+        }
+      }
+
+      const name = str(input.name).trim()
+      if (!name) throw new Error('business_boundary requires name')
+
+      if (action === 'remove') {
+        const rules = loadBoundaryRules(root)
+        const kept = rules.filter((rule) => rule.name !== name)
+        if (kept.length === rules.length) {
+          throw new Error(`no rule named "${name}" in ${file}`)
+        }
+        saveBoundaryRules(root, kept)
+        return { action, file, rules: kept.map((rule) => ({ name: rule.name, kind: rule.kind })) }
+      }
+
+      if (action === 'add') {
+        const kind = str(input.kind).trim()
+        if (!kind) throw new Error('business_boundary add requires kind')
+        if (!(BOUNDARY_KINDS as readonly string[]).includes(kind)) {
+          throw new Error(`business_boundary add: kind must be one of ${BOUNDARY_KINDS.join(', ')}`)
+        }
+        const rule: BoundaryRule = { name, kind: kind as BoundaryRule['kind'] }
+        const annotations = Array.isArray(input.annotation)
+          ? (input.annotation as unknown[]).map((item) => String(item)).filter(Boolean)
+          : []
+        const glob = trimmed(input.glob)
+        const symbol = trimmed(input.symbol)
+        if (annotations.length > 0 || glob || symbol) {
+          rule.match = {}
+          if (annotations.length > 0) rule.match.annotations = annotations
+          if (glob) rule.match.path = glob
+          if (symbol) rule.match.symbol = symbol
+        }
+        const scope = trimmed(input.scope)
+        if (scope === 'class' || scope === 'method') rule.scope = scope
+        const identity = trimmed(input.identity)
+        if (identity) rule.identity = identity
+        const chain = trimmed(input.chain)
+        if (chain) rule.chain = chain
+        const title = trimmed(input.title)
+        if (title) rule.title = title
+
+        const rules = loadBoundaryRules(root)
+        const index = rules.findIndex((item) => item.name === name)
+        if (index >= 0) rules[index] = rule
+        else rules.push(rule)
+        saveBoundaryRules(root, rules)
+        return {
+          action,
+          file,
+          rules: rules.map((item) => ({ name: item.name, kind: item.kind })),
+        }
+      }
+
+      throw new Error('business_boundary: action must be list, add or remove')
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'The doors the index does not know',
+      kind: 'other',
+      rawInput: str((args as { name?: string })?.name),
     }),
   }
 
@@ -1551,7 +1591,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                   },
                   required: ['total', 'confirmed', 'dismissed', 'unreviewed'],
                 },
-                sources: {
+                links: {
                   type: 'object',
                   additionalProperties: false,
                   properties: {
@@ -1570,7 +1610,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                 'state',
                 'rules',
                 'decisions',
-                'sources',
+                'links',
                 'has_capability',
                 'gaps',
               ],
@@ -1586,8 +1626,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               decisions: { type: 'number' },
               reviewed_decisions: { type: 'number' },
               dismissed_decisions: { type: 'number' },
-              bindings: { type: 'number' },
-              confirmed_bindings: { type: 'number' },
+              links: { type: 'number' },
+              confirmed_links: { type: 'number' },
             },
             required: [
               'entries',
@@ -1596,8 +1636,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               'decisions',
               'reviewed_decisions',
               'dismissed_decisions',
-              'bindings',
-              'confirmed_bindings',
+              'links',
+              'confirmed_links',
             ],
           },
           warnings: {
@@ -1680,9 +1720,9 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
             dismissed: row.decisions.dismissed,
             unreviewed: row.decisions.unreviewed,
           },
-          sources: {
-            total: row.sources.total,
-            confirmed: row.sources.confirmed,
+          links: {
+            total: row.links.total,
+            confirmed: row.links.confirmed,
           },
           has_capability: row.hasCapability,
           gaps: row.gaps,
@@ -1694,8 +1734,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           decisions: map.totals.decisions,
           reviewed_decisions: map.totals.reviewedDecisions,
           dismissed_decisions: map.totals.dismissedDecisions,
-          bindings: map.totals.bindings,
-          confirmed_bindings: map.totals.confirmedBindings,
+          links: map.totals.links,
+          confirmed_links: map.totals.confirmedLinks,
         },
         warnings: [
           ...(guessed
@@ -1790,8 +1830,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                 attrs: {
                   type: 'object',
                   description:
-                    'Extra facts about the node: the evidence behind a rule, the ' +
-                    'data a binding reads, how many routes share a file.',
+                    'Extra facts about the node: the evidence behind a rule, ' +
+                    'the relation it takes part in, how many routes share a file.',
                   additionalProperties: true,
                 },
               },
@@ -2039,7 +2079,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
       'Read the business chains of a project: the entries that belong to one ' +
       'product, in the order the seams give, and the entries that belong to ' +
       'no chain yet. A chain is not written down — it is read from the ' +
-      'entries, the rules and the bindings every time, so it is never older ' +
+      'entries and the rules every time, so it is never older ' +
       'than what it is made of. Use it to see what the product does, step by ' +
       'step, rather than as a list of endpoints.',
     parameters: {
@@ -2501,9 +2541,6 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                       kind: step.seamIn.kind,
                       detail: step.seamIn.detail,
                       status: step.seamIn.status,
-                      ...(step.seamIn.source === undefined
-                        ? {}
-                        : { source_name: step.seamIn.source.name }),
                       ...(step.seamIn.site === undefined
                         ? {}
                         : { site_file: step.seamIn.site.file, site_line: step.seamIn.site.line }),
@@ -2701,7 +2738,6 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           to_method: candidate.to.method,
           to_path: candidate.to.path,
           to_product: candidate.to.product,
-          ...(candidate.source === undefined ? {} : { source_name: candidate.source.name }),
           ...(candidate.site === undefined
             ? {}
             : { site_file: candidate.site.file, site_line: candidate.site.line }),
@@ -3164,7 +3200,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
     disposers.push(ctx.tools.register(resolve))
     disposers.push(ctx.tools.register(paths))
     disposers.push(ctx.tools.register(confirm))
-    disposers.push(ctx.tools.register(bind))
+    disposers.push(ctx.tools.register(describe))
+    disposers.push(ctx.tools.register(boundary))
     disposers.push(ctx.tools.register(review))
     disposers.push(ctx.tools.register(coverage))
     disposers.push(ctx.tools.register(graph))

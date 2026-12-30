@@ -26,12 +26,13 @@ Business Graph makes that binding explicit, and every rule carries `file:line` e
   not decide.
 - **What gets stored is evidence.** A confirmed rule is stored together with the code location it
   was read from, so the next assessment reads it instead of re-reading the code and guessing again.
-- **Some products are assembled by data, not by code.** "The rules live in a table; the code only
-  has the implementations; the main flow reads the configuration and loops over the rules it
-  names" is a real shape, and no static analyser can see it — the analyser does not have the data.
-  Business Graph has a place for exactly that relation: the **runtime binding**. An agent with a
-  database connection (or a person who knows the product) supplies the missing fact, and the graph
-  draws the path through it.
+- **Two entries that are one business are usually in two repositories.** No static analyser can see
+  that one hands its result to the other across a queue, a table or a service call. The tool does
+  not guess: the agent (or a person) states the relation with a reason, it waits for a decision,
+  and the graph draws the path through it.
+- **The doors the index does not know are written down in the repository.** An RPC service, a queue
+  consumer, a scheduled job: a small file, `.business-graph/boundaries.yaml`, says how to recognise
+  them, next to the code they talk about.
 
 ## The wedge today: product knowledge handover
 
@@ -150,9 +151,10 @@ what order, and where was it cut in two*.
 | `business_resolve` | Resolve a business term ("额度上限") into the entries, rules and code places it refers to |
 | `business_paths` | **The requirement-assessment tool**: what a change on that term would touch — known rules, uncovered decision points, knowledge gaps and a rough effort level |
 | `business_confirm` | Write one business rule into the graph, anchored at a `file:line` the analysis reported; **a rule without evidence is refused** |
-| `business_bind` | **Record a relation the code cannot show**: the place where the product is assembled by data — the site in code, the data that decides, the implementations it may hand the control to, and the evidence |
+| `business_describe` | **Name a boundary**: the business chain it belongs to, the name the product gives it and a one-line summary. The analysis said what the code does; this says what the business calls it |
+| `business_boundary` | **The doors the index does not know**: an RPC service, a queue consumer, a scheduled job. The rules live in the repository (`.business-graph/boundaries.yaml`), next to the code they talk about |
 | `business_review` | **Judge a whole round at once**: which decision points carry a rule and which are plumbing, written down in one call. A confirmed point becomes a rule; a dismissed point is remembered as *looked at and not product knowledge*, so it is not raised again |
-| `business_coverage` | **The knowledge coverage map**: five dimensions (entry, capability, rules, decisions, sources) and one row per entry, worst-known first — what the team knows and what is still dark |
+| `business_coverage` | **The knowledge coverage map**: five dimensions (entry, capability, rules, decisions, chain) and one row per entry, worst-known first — what the team knows and what is still dark |
 | `business_graph` | The whole graph as nodes and edges: capabilities, entries, rules, the code decisions that carry them, and the symbols in between |
 | `business_analyze_project` | **Read a whole project in one call**: every entry's call chain and decision points go into the graph, so a repository nobody knows yet becomes visible in one step; the page routes of a front end stay out unless they are asked for |
 | `business_chains` | **The business lines of the project**: the entries of one product, in the order the seams give, and the entries that belong to no line yet |
@@ -184,7 +186,7 @@ that entry's call chain and branches into the knowledge base. The agent then rec
 branch is the business convention and pins it with `business_confirm`. What nobody has recognised
 yet stays a candidate, waiting in the graph.
 
-### When the decision is in the data, not in the code
+### When two entries are one business
 
 There is one shape of product the static analyser cannot follow on its own:
 
@@ -199,38 +201,28 @@ for rule in rules:                       # the rules come from the database…
     ...
 ```
 
-The code says "read the configuration, then run every rule it names". *Which* rules that is, and
-what type each one has, lives in a table, a file or a service — a fact that only a runtime can
-supply. So the plugin has a second kind of knowledge, next to the rules:
+Two entries are often one business, and the code cannot show it: "the rules live in a table; the
+main flow reads the configuration and loops over the rules it names" spans two repositories, and a
+static analyser never sees it. So the agent states the relation and it waits for a decision:
 
-| | A confirmed rule | A runtime binding |
-| --- | --- | --- |
-| Says | "this line **is** the business convention" | "this line **takes its behaviour** from that data" |
-| Anchored at | a `file:line` of a decision point | a `file:line` of the site, plus the data it reads |
-| Evidence | the code line it was read from | a query result, a document, or a person's answer |
-| Drawn as | a rule node on the entry | a `resource` node with the entry that writes it, the entry that reads it, and the implementations it dispatches to |
-
-`business_bind` records one of these. The agent calls it **after** it has the data — it queries
-the database, reads the configuration file, or asks a person — and then states the relation:
-
-> Agent: the table `monitor_rules` holds 12 rules; 4 have `type = ladder`, 8 have
-> `type = signal`. The code at `backend/app/strategy/monitor.py:1092` picks the implementation
-> from `rule["type"]`, so those rules reach `_evaluate_ladder` and `_match_conditions`.
+> Agent: the rule `POST /api/monitor-rules` writes is the rule `GET /api/monitor-rules` reads, and
+> a hit on it places the order through `POST /api/simulations`. Those are three steps of one
+> business, and no code connects them.
 >
-> Agent: (calls `business_bind` with the site at `monitor.py:1092`, the data
-> `user_data/monitor_rules`, and the four implementations)
+> Agent: (calls `business_propose_link` with the two chains and the reason)
 
-After that the graph draws the path a static analyser could not:
+A request becomes a proposal — a row with the two chains, the reason, the evidence and a status.
+Nothing is joined until the request is approved; a refused pair is remembered, so it is not offered
+again as a candidate. The first decision stands.
 
-```
-GET /api/monitor-rules ──reads──▶ user_data/monitor_rules ──writes──▶ POST /api/monitor-rules
-        │                                  │
-        └──reaches──▶ _evaluate_rule ──dispatches──▶ _match_strategy | _evaluate_ladder | …
-```
+The same goes for a door the index does not know. When the agent reads the code and finds an RPC
+service, it writes down how to recognise it:
 
-The relation stays `candidate` until a human accepts it, and the evidence travels with it — the
-graph always says *why* the claim was made, so a later assessment can check it instead of trusting
-it blindly.
+> Agent: (calls `business_boundary` with the action `add`, the name `rpc-classes`, the kind `rpc`,
+> the annotation `@RPC` and the path `**/rpc/**`)
+
+The rules live in `.business-graph/boundaries.yaml` in the repository, so they are reviewed,
+versioned and shipped with the code they describe.
 
 ### In the sidebar
 
@@ -309,9 +301,10 @@ the impact report as well.
 
 - **This is static analysis.** It tells you "the code decides here", not "this request took that
   branch". Covering branches needs one payload per branch and a real run — that is the dynamic
-  layer, which this plugin **does not implement**. What a runtime binding does cover is the
-  *shape* of a data-driven assembly: it shows that the data decides, and where the control goes —
-  it does not show that a given request took it.
+  layer, which this plugin **does not implement**.
+- **Some relations cannot be found by the tool.** When two entries are one business because they
+  share a table, or because one feeds the other across a queue, the two halves are usually in two
+  repositories. The tool does not guess — it asks, and the answer waits for a decision.
 - **Decision candidates are noisy.** They are picked by heuristics (`if` / `case` / ternary) with the
   obvious technical conditions filtered out, but "is this line a business rule" is still a human
   (or agent) confirmation. That is exactly why the store keeps a confirmed state.

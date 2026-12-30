@@ -45,7 +45,8 @@ const TOOL_NAMES = [
   'business_resolve',
   'business_paths',
   'business_confirm',
-  'business_bind',
+  'business_describe',
+  'business_boundary',
   'business_review',
   'business_coverage',
   'business_graph',
@@ -65,7 +66,8 @@ const REQUIRED_ARGUMENTS = {
   business_resolve: ['term'],
   business_paths: ['term'],
   business_confirm: ['method', 'path', 'decision', 'title', 'statement', 'kind'],
-  business_bind: ['site_file', 'source_name'],
+  business_describe: ['method', 'path'],
+  business_boundary: ['action'],
   business_graph: [],
   business_review: ['method', 'path', 'items'],
   business_coverage: [],
@@ -469,53 +471,89 @@ describe('the tools', () => {
     }
   })
 
-  it('records a relation that only the runtime can see, and shows it in the graph', async () => {
-    const { root, file } = makeRepository('bind-round-trip')
+  it('names an entry and puts it into a chain', async () => {
+    const { root } = makeRepository('describe-round-trip')
     const graph = freshGraph()
     try {
       graph.store.upsertProject({ rootPath: root })
+      graph.store.saveProfile({
+        projectId: graph.store.listProjects()[0].id,
+        method: 'GET',
+        path: '/api/alerts',
+        title: '',
+        rules: [],
+      })
       const ctx = fakeContext()
       registerGraphTools(ctx, graph)
       const tool = (name) => ctx.registered.find((entry) => entry.name === name)
 
-      const bound = await tool('business_bind').execute({
-        site_file: file,
-        site_line: 38,
-        site_symbol: 'check_alerts',
-        source_kind: 'table',
-        source_name: 'alert_rules',
-        source_detail: '每个产品配了哪些告警规则',
+      const described = await tool('business_describe').execute({
         method: 'GET',
         path: '/api/alerts',
-        mode: 'read',
-        targets: [{ file, line: 20, symbol: 'run_rule' }],
-        evidence: [{ kind: 'query', detail: 'SELECT * FROM alert_rules → 7 行' }],
+        chain: '预警中心',
+        title: '读取预警列表',
+        summary: '把落盘的预警按时间倒序读出来',
         project_root: root,
       })
 
-      assert.ok(bound.binding_id, 'the relation has an id')
-      assert.equal(bound.mode, 'read')
-      assert.equal(bound.source.name, 'alert_rules')
-      assert.equal(bound.targets.length, 1)
-      assert.equal(bound.entry_known, false, 'the entry was never analysed')
-      assert.ok(
-        bound.warnings.some((warning) => warning.includes('/api/alerts')),
-        'the tool says that the entry is unknown',
-      )
+      assert.equal(described.chain, '预警中心')
+      assert.equal(described.title, '读取预警列表')
+      assert.deepEqual(described.changed.sort(), ['chain', 'summary', 'title'])
 
-      // The graph now shows the data as a node of its own, and the entry
-      // reaches it — although no code connects the two.
-      const graphOfTheProduct = await tool('business_graph').execute({
+      const again = await tool('business_describe').execute({
+        method: 'GET',
+        path: '/api/alerts',
+        chain: '预警中心',
         project_root: root,
       })
-      const resource = graphOfTheProduct.nodes.find((node) => node.kind === 'resource')
-      assert.equal(resource?.label, 'alert_rules')
-      assert.match(String(resource?.attrs?.evidence), /SELECT/)
+      assert.deepEqual(again.changed, [], 'nothing changed the second time')
+    } finally {
+      graph.close()
+    }
+  })
 
-      const edge = graphOfTheProduct.edges.find(
-        (item) => item.kind === 'entry_reads_resource' && item.to === resource?.id,
-      )
-      assert.ok(edge, 'the entry reaches the data')
+  it('writes down the doors the index does not know', async () => {
+    const { root } = makeRepository('boundary-round-trip')
+    const graph = freshGraph()
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      const empty = await tool('business_boundary').execute({
+        action: 'list',
+        project_root: root,
+      })
+      assert.deepEqual(empty.rules, [], 'the repository says nothing yet')
+
+      const added = await tool('business_boundary').execute({
+        action: 'add',
+        name: 'rpc-classes',
+        kind: 'rpc',
+        annotation: ['@RPC'],
+        glob: '**/rpc/**',
+        scope: 'class',
+        chain: '订单',
+        project_root: root,
+      })
+      assert.equal(added.rules.length, 1)
+      assert.ok(added.file.endsWith(join('.business-graph', 'boundaries.yaml')))
+
+      const listed = await tool('business_boundary').execute({
+        action: 'list',
+        project_root: root,
+      })
+      assert.equal(listed.rules[0].name, 'rpc-classes')
+      assert.equal(listed.rules[0].kind, 'rpc')
+      assert.deepEqual(listed.rules[0].annotations, ['@RPC'])
+      assert.equal(listed.rules[0].chain, '订单')
+
+      const removed = await tool('business_boundary').execute({
+        action: 'remove',
+        name: 'rpc-classes',
+        project_root: root,
+      })
+      assert.deepEqual(removed.rules, [], 'the door is gone again')
     } finally {
       graph.close()
     }
@@ -730,7 +768,7 @@ describe('the tools', () => {
       assert.equal(map.dimensions.length, 5, 'the map has five dimensions')
       assert.deepEqual(
         map.dimensions.map((dimension) => dimension.key),
-        ['entry', 'capability', 'rules', 'decisions', 'sources'],
+        ['entry', 'capability', 'rules', 'decisions', 'chain'],
       )
 
       // The route nobody analysed is on the map — that is the work list.
