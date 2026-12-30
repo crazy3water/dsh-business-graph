@@ -62,6 +62,14 @@ export interface Config {
    */
   defaultProjectRoot?: string
   /**
+   * Path of the CodeGraph CLI.
+   *
+   * On Windows the CLI is installed as `codegraph.cmd`, which Node cannot run
+   * directly; the core resolves the JavaScript entry of the installed package
+   * by itself. This option is the escape hatch for an unusual installation.
+   */
+  codegraphBin?: string
+  /**
    * Turn the plugin off without removing it.
    *
    * With `enabled: false` the plugin registers nothing at all: no routes, no
@@ -116,6 +124,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   })
   const store = new KnowledgeStore(database.db)
   const codeGraph = new CodeGraph({
+    binary: config?.codegraphBin,
     logger: { warn: (message: string) => ctx.logger?.warn?.(`business-graph: ${message}`) },
   })
   const service = new GraphService({
