@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-30
+
+Two settings that decide how the plugin talks to CodeGraph.
+
+### Added
+
+- **`codegraphBin`** — the path of the CodeGraph CLI, when it is not on the
+  `PATH`. On Windows the CLI is installed as `codegraph.cmd`, which Node cannot
+  run directly; the core resolves the JavaScript entry of the installed package
+  by itself, and this setting is the way out for an unusual installation.
+- **`codegraphTimeoutMs`** — how long one CodeGraph call may take. A very
+  large project makes the CLI slow, and the default of the core is now a
+  minute.
+
+### Changed
+
+- **The core is `business-graph@^0.2.1`** — the business chain, the seam
+  candidates and the connection requests came with it.
+
 ## [0.1.0] - 2026-12-28
 
 The first release. It ships the whole idea in two packages: the `business-graph`

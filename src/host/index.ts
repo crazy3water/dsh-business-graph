@@ -70,6 +70,14 @@ export interface Config {
    */
   codegraphBin?: string
   /**
+   * How long one CodeGraph call may take, in milliseconds.
+   *
+   * A very large project makes the CLI slow — reading its index can take tens
+   * of seconds. The default is a minute; raise this when the project needs
+   * more.
+   */
+  codegraphTimeoutMs?: number
+  /**
    * Turn the plugin off without removing it.
    *
    * With `enabled: false` the plugin registers nothing at all: no routes, no
@@ -125,6 +133,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   const store = new KnowledgeStore(database.db)
   const codeGraph = new CodeGraph({
     binary: config?.codegraphBin,
+    timeoutMs: config?.codegraphTimeoutMs,
     logger: { warn: (message: string) => ctx.logger?.warn?.(`business-graph: ${message}`) },
   })
   const service = new GraphService({

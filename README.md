@@ -274,6 +274,12 @@ The plugin config also has `defaultProjectRoot` (the repository the tools use wh
 not name one) and `enabled` — with `enabled: false` the plugin registers nothing at all: no routes,
 no tools, no database.
 
+Two more settings decide how the plugin talks to CodeGraph: `codegraphBin` points at the CLI when
+it is not on the `PATH` (on Windows the CLI is installed as `codegraph.cmd`, which Node cannot run
+directly, and there is no `codegraph.exe` — the core starts the JavaScript entry of the installed
+package with its own Node instead), and `codegraphTimeoutMs` says how long one call may take. A
+very large project makes the CLI slow, and the default is now a minute.
+
 Inside the database: one profile per (project, method, path), so storing the same entry again
 **updates** it instead of piling up duplicates; every rule has an evidence row; an FTS index backs
 full-text search over the stored knowledge.
