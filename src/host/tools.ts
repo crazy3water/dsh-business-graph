@@ -1135,18 +1135,20 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
       '.business-graph/boundaries.yaml, next to the code they talk about. ' +
       'Use it after reading the code and recognising a door the index missed. ' +
       'The "scan" action runs the rules and puts the doors it finds into the ' +
-      'graph; the "new" action puts one door in by hand — adding a door by ' +
-      'hand is how a chain begins.',
+      'graph; the "add" action puts one door in by hand — adding a door by ' +
+      'hand is how a chain begins — and "remove" takes a door out again.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'add', 'remove', 'scan', 'new'],
+          enum: ['list', 'rule', 'rule_remove', 'add', 'remove', 'scan'],
           description:
-            'What to do. "list" reads the rules, "add" writes one, "remove" ' +
-            'takes one away, "scan" runs the rules and records the doors it ' +
-            'finds, "new" puts one door in by hand.',
+            'What to do. "list" reads the rules, "rule" writes one, ' +
+            '"rule_remove" takes one away, "scan" runs the rules and records ' +
+            'the doors it finds, "add" puts one door in by hand — adding a ' +
+            'door by hand is how a chain begins — and "remove" takes a door ' +
+            'out again.',
         },
         name: {
           type: 'string',
@@ -1213,6 +1215,18 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           type: 'string',
           description: 'The name the product gives the boundary.',
         },
+        summary: {
+          type: 'string',
+          description: 'One sentence about what the boundary does.',
+        },
+        method: {
+          type: 'string',
+          description: 'HTTP method of the door to take out. For "remove".',
+        },
+        path: {
+          type: 'string',
+          description: 'Route path of the door to take out. For "remove".',
+        },
         project_root: {
           type: 'string',
           description: 'Absolute path of the repository. Optional.',
@@ -1230,6 +1244,16 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           rules: { type: 'array', items: { type: 'object' } },
           written: { type: 'number', description: 'How many doors were recorded.' },
           kept: { type: 'number', description: 'How many keep the name a person gave them.' },
+          removed: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              method: { type: 'string' },
+              path: { type: 'string' },
+              rules: { type: 'number' },
+            },
+            required: ['method', 'path'],
+          },
           doors: {
             type: 'array',
             items: {
@@ -1329,14 +1353,14 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         }
       }
 
-      if (action === 'new') {
+      if (action === 'add') {
         const kind = trimmed(input.kind)
-        if (!kind) throw new Error('business_boundary new requires kind')
+        if (!kind) throw new Error('business_boundary add requires kind')
         if (!(BOUNDARY_KINDS as readonly string[]).includes(kind)) {
-          throw new Error(`business_boundary new: kind must be one of ${BOUNDARY_KINDS.join(', ')}`)
+          throw new Error(`business_boundary add: kind must be one of ${BOUNDARY_KINDS.join(', ')}`)
         }
         const identity = trimmed(input.identity)
-        if (!identity) throw new Error('business_boundary new requires identity')
+        if (!identity) throw new Error('business_boundary add requires identity')
         const entry = await context.service.addBoundary(root, {
           kind: kind as EntryKind,
           identity,
@@ -1366,10 +1390,28 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         }
       }
 
-      const name = str(input.name).trim()
-      if (!name) throw new Error('business_boundary requires name')
-
       if (action === 'remove') {
+        const method = str(input.method).trim()
+        const path = str(input.path).trim()
+        if (!method || !path) {
+          throw new Error('business_boundary remove requires method and path')
+        }
+        const removed = context.service.removeBoundary(root, method, path)
+        return {
+          action,
+          file,
+          rules: loadBoundaryRules(root).length,
+          written: 0,
+          kept: 0,
+          doors: [],
+          removed: { method: removed.method, path: removed.path, rules: removed.rules },
+        }
+      }
+
+      const name = str(input.name).trim()
+
+      if (action === 'rule_remove') {
+        if (!name) throw new Error('business_boundary rule_remove requires name')
         const rules = loadBoundaryRules(root)
         const kept = rules.filter((rule) => rule.name !== name)
         if (kept.length === rules.length) {
@@ -1379,11 +1421,12 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         return { action, file, rules: kept.map((rule) => ({ name: rule.name, kind: rule.kind })) }
       }
 
-      if (action === 'add') {
+      if (action === 'rule') {
+        if (!name) throw new Error('business_boundary rule requires name')
         const kind = str(input.kind).trim()
-        if (!kind) throw new Error('business_boundary add requires kind')
+        if (!kind) throw new Error('business_boundary rule requires kind')
         if (!(BOUNDARY_KINDS as readonly string[]).includes(kind)) {
-          throw new Error(`business_boundary add: kind must be one of ${BOUNDARY_KINDS.join(', ')}`)
+          throw new Error(`business_boundary rule: kind must be one of ${BOUNDARY_KINDS.join(', ')}`)
         }
         const rule: BoundaryRule = { name, kind: kind as BoundaryRule['kind'] }
         const annotations = Array.isArray(input.annotation)
@@ -1418,7 +1461,9 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         }
       }
 
-      throw new Error('business_boundary: action must be list, add, remove, scan or new')
+      throw new Error(
+        'business_boundary: action must be list, rule, rule_remove, add, remove or scan',
+      )
     },
     presentCall: (args) => ({
       card: 'generic',
@@ -2921,6 +2966,13 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           type: 'string',
           description: 'One sentence: why the two chains should be joined.',
         },
+        via: {
+          type: 'string',
+          description:
+            'What the two stand on the way to each other: a table, a file, a ' +
+            'queue topic. The tool never works it out — only somebody who ' +
+            'read the code knows it, so write it down here.',
+        },
         evidence: {
           type: 'array',
           items: { type: 'string' },
@@ -2955,6 +3007,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               to_method: { type: 'string' },
               to_path: { type: 'string' },
               reason: { type: 'string' },
+              via: { type: 'string' },
               evidence: { type: 'array', items: { type: 'string' } },
               status: { type: 'string' },
               actor: { type: 'string' },
@@ -2986,6 +3039,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               `  ${result.proposal.from_method} ${result.proposal.from_path} → ` +
               `${result.proposal.to_method} ${result.proposal.to_path}\n` +
               `  ${result.proposal.reason}\n` +
+              (result.proposal.via ? `  via ${result.proposal.via}\n` : '') +
               `  等一个人来批准。`,
           },
         ]
@@ -3006,6 +3060,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           ? { toEntry: { method: toEntry.method, path: toEntry.path } }
           : {}),
         reason: trimmed(input.reason),
+        via: trimmed(input.via),
         evidence: Array.isArray(input.evidence)
           ? input.evidence.map((item) => String(item))
           : undefined,
@@ -3026,6 +3081,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           to_method: proposal.to.method,
           to_path: proposal.to.path,
           reason: proposal.reason,
+          via: proposal.via,
           evidence: proposal.evidence,
           status: proposal.status,
           actor: proposal.actor,
@@ -3090,6 +3146,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                 to_method: { type: 'string' },
                 to_path: { type: 'string' },
                 reason: { type: 'string' },
+                via: { type: 'string' },
                 evidence: { type: 'array', items: { type: 'string' } },
                 status: { type: 'string' },
                 actor: { type: 'string' },
@@ -3113,13 +3170,15 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
             to_method: string
             to_path: string
             reason: string
+            via?: string
           }>
         }
         const lines = result.proposals
           .map(
             (proposal) =>
               `  ${proposal.id} [${proposal.status}] ${proposal.from_method} ${proposal.from_path} → ` +
-              `${proposal.to_method} ${proposal.to_path}\n    ${proposal.reason}`,
+              `${proposal.to_method} ${proposal.to_path}\n    ${proposal.reason}` +
+              (proposal.via ? `\n    via ${proposal.via}` : ''),
           )
           .join('\n')
         return [{ type: 'text', text: `${result.proposals.length} 个连接申请\n${lines}` }]
@@ -3146,6 +3205,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           to_method: proposal.to.method,
           to_path: proposal.to.path,
           reason: proposal.reason,
+          via: proposal.via,
           evidence: proposal.evidence,
           status: proposal.status,
           actor: proposal.actor,

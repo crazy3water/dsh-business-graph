@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-31
+
+A rule and a door are two different things, so they no longer share a verb.
+A link now says what the two stand on.
+
+### Added
+
+- **`business_propose_link` takes a `via`** — the table, the file or the
+  queue topic the two doors stand on the way to each other. The agent that
+  read the code is the only one who knows it, so it writes it down.
+- **`business_boundary` with the action `remove`** — takes a door out again,
+  with the rules that hang on it.
+
+### Changed
+
+- **The actions are named for what they do** — `rule` writes a rule,
+  `rule_remove` takes one away, `list` reads them, `scan` runs them, `add`
+  puts a door in by hand and `remove` takes it out.
+
 ## [0.1.8] - 2026-12-31
 
 A boundary is the start of a chain. The agent can now find the doors the

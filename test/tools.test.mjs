@@ -527,7 +527,7 @@ describe('the tools', () => {
       assert.deepEqual(empty.rules, [], 'the repository says nothing yet')
 
       const added = await tool('business_boundary').execute({
-        action: 'add',
+        action: 'rule',
         name: 'rpc-classes',
         kind: 'rpc',
         annotation: ['@RPC'],
@@ -549,11 +549,40 @@ describe('the tools', () => {
       assert.equal(listed.rules[0].chain, '订单')
 
       const removed = await tool('business_boundary').execute({
-        action: 'remove',
+        action: 'rule_remove',
         name: 'rpc-classes',
         project_root: root,
       })
-      assert.deepEqual(removed.rules, [], 'the door is gone again')
+      assert.deepEqual(removed.rules, [], 'the rule is gone again')
+    } finally {
+      graph.close()
+    }
+  })
+
+  it('takes a door out again', async () => {
+    const { root } = makeRepository('boundary-remove')
+    const graph = freshGraph()
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      const added = await tool('business_boundary').execute({
+        action: 'add',
+        kind: 'job',
+        identity: 'nightly.pipeline',
+        project_root: root,
+      })
+      assert.equal(added.written, 1)
+
+      const removed = await tool('business_boundary').execute({
+        action: 'remove',
+        method: 'JOB',
+        path: 'nightly.pipeline',
+        project_root: root,
+      })
+      assert.equal(removed.removed.method, 'JOB')
+      assert.equal(removed.removed.path, 'nightly.pipeline')
     } finally {
       graph.close()
     }
@@ -574,7 +603,7 @@ describe('the tools', () => {
       const tool = (name) => ctx.registered.find((entry) => entry.name === name)
 
       await tool('business_boundary').execute({
-        action: 'add',
+        action: 'rule',
         name: 'rpc-classes',
         kind: 'rpc',
         annotation: ['@RPC'],
@@ -607,7 +636,7 @@ describe('the tools', () => {
       const tool = (name) => ctx.registered.find((entry) => entry.name === name)
 
       const added = await tool('business_boundary').execute({
-        action: 'new',
+        action: 'add',
         kind: 'job',
         identity: 'nightly.pipeline',
         chain: '盘后管道',
@@ -991,10 +1020,12 @@ describe('the chain tools', () => {
         from: '告警',
         to: '下单',
         reason: '规则命中之后下单',
+        via: 'user_data/monitor_rules',
         evidence: ['backend/app/api/alerts.py:44'],
         project_root: root,
       })
       assert.equal(proposed.proposal.status, 'pending')
+      assert.equal(proposed.proposal.via, 'user_data/monitor_rules')
 
       const waiting = await tool('business_proposals').execute({
         project_root: root,
@@ -1002,6 +1033,7 @@ describe('the chain tools', () => {
       })
       assert.equal(waiting.proposals.length, 1)
       assert.equal(waiting.proposals[0].reason, '规则命中之后下单')
+      assert.equal(waiting.proposals[0].via, 'user_data/monitor_rules')
 
       const decided = await tool('business_decide_proposals').execute({
         ids: [proposed.proposal.id],

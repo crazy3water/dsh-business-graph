@@ -152,7 +152,7 @@ what order, and where was it cut in two*.
 | `business_paths` | **The requirement-assessment tool**: what a change on that term would touch — known rules, uncovered decision points, knowledge gaps and a rough effort level |
 | `business_confirm` | Write one business rule into the graph, anchored at a `file:line` the analysis reported; **a rule without evidence is refused** |
 | `business_describe` | **Name a boundary**: the business chain it belongs to, the name the product gives it and a one-line summary. The analysis said what the code does; this says what the business calls it |
-| `business_boundary` | **The doors the index does not know**: an RPC service, a queue consumer, a scheduled job. The rules live in the repository (`.business-graph/boundaries.yaml`), next to the code they talk about. The action `scan` runs the rules and puts the doors it finds into the graph; the action `new` puts one door in by hand — adding a door by hand is how a chain begins |
+| `business_boundary` | **The doors the index does not know**: an RPC service, a queue consumer, a scheduled job. The rules live in the repository (`.business-graph/boundaries.yaml`), next to the code they talk about. The action `rule` writes a rule, `list` reads them, `rule_remove` takes one away; the action `scan` runs the rules and puts the doors it finds into the graph; the action `add` puts one door in by hand — adding a door by hand is how a chain begins — and `remove` takes a door out again |
 | `business_review` | **Judge a whole round at once**: which decision points carry a rule and which are plumbing, written down in one call. A confirmed point becomes a rule; a dismissed point is remembered as *looked at and not product knowledge*, so it is not raised again |
 | `business_coverage` | **The knowledge coverage map**: five dimensions (entry, capability, rules, decisions, chain) and one row per entry, worst-known first — what the team knows and what is still dark |
 | `business_graph` | The whole graph as nodes and edges: capabilities, entries, rules, the code decisions that carry them, and the symbols in between |
@@ -160,7 +160,7 @@ what order, and where was it cut in two*.
 | `business_chains` | **The business lines of the project**: the entries of one product, in the order the seams give, and the entries that belong to no line yet |
 | `business_chain` | **One line in full**: its steps in order, the code behind every step, the rules that were written down, and the parts nobody knows yet |
 | `business_seams` | **Where it was cut in two**: the pairs of entries that look like one thing and are not joined yet — the same data, reaching each other in code, sharing a file, two steps of one line with nothing between them. The tool points; the judgement is still a person's |
-| `business_propose_link` | Ask for two lines to be joined; the request waits for a person, because a wrong join is worse than a missing one |
+| `business_propose_link` | Ask for two lines to be joined; the request waits for a person, because a wrong join is worse than a missing one. Give the reason, and the `via` — the table, the file or the topic the two stand on — when it is known |
 | `business_proposals` | The requests waiting for a decision, and the ones already decided |
 | `business_decide_proposals` | Approve or reject them; a rejected pair is not asked about again |
 
@@ -218,7 +218,7 @@ again as a candidate. The first decision stands.
 The same goes for a door the index does not know. When the agent reads the code and finds an RPC
 service, it writes down how to recognise it:
 
-> Agent: (calls `business_boundary` with the action `add`, the name `rpc-classes`, the kind `rpc`,
+> Agent: (calls `business_boundary` with the action `rule`, the name `rpc-classes`, the kind `rpc`,
 > the annotation `@RPC` and the path `**/rpc/**`)
 
 The rules live in `.business-graph/boundaries.yaml` in the repository, so they are reviewed,
@@ -231,7 +231,7 @@ Then the doors are found and put into the graph:
 And a door no rule can point at — a job the code registers by calling a scheduler — is put in by
 hand, which is how a chain begins:
 
-> Agent: (calls `business_boundary` with the action `new`, the kind `job`, the identity
+> Agent: (calls `business_boundary` with the action `add`, the kind `job`, the identity
 > `nightly.pipeline`, the file `backend/app/jobs/nightly.py` and the chain `盘后管道`)
 
 ### In the sidebar
