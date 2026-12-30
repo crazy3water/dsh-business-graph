@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-31
+
+### Fixed
+
+- **The README said seventeen tools** — there are eighteen. The Chinese readme
+  said it too. Both now count right, and both list `business_chain_write`.
+
 ## [0.2.0] - 2026-12-31
 
 The order of the doors in a chain is somebody's decision, not the tool's guess.

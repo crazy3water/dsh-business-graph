@@ -1,6 +1,6 @@
 {
   "name": "dsh-business-graph",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Bind product language to code for the DeepSeek Harness: a business graph whose nodes are capabilities, entries, rules and the code decisions that carry them. The agent resolves a business term into the code paths it touches, so a requirement can be assessed against what the product already does.",
   "keywords": [
     "deepseek",

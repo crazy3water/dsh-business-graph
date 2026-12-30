@@ -140,8 +140,8 @@ button in the title bar.
 
 ### In the conversation (recommended)
 
-The plugin gives the agent seventeen tools. The first nine answer *what this
-product exposes*; the eight after them answer *what this product does, in
+The plugin gives the agent eighteen tools. The first nine answer *what this
+product exposes*; the nine after them answer *what this product does, in
 what order, and where was it cut in two*.
 
 | Tool | Purpose |
