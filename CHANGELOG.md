@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-31
+
+The seams said "use `business link`" — a command that never existed. The
+command is `business-graph propose link`.
+
+### Changed
+
+- **`business_propose_link` joins two steps of the same chain** — the core
+  refused to link a chain to itself, yet that is what a person means when
+  they say "this one happens before that one". Both steps have to be named,
+  and then the chain is ordered by the link.
+- **`business_propose_link` names the command that exists** — the tool
+  description and the seam advice point at `business-graph propose link`.
+- **The core is `^0.3.2`** — the version the tool reports is the version that
+  was published.
+
 ## [0.1.6] - 2026-12-31
 
 The tool stops guessing and starts asking.

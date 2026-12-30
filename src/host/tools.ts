@@ -2763,7 +2763,9 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
       'other. The request waits for a person to approve it — the tool does ' +
       'not join two chains on its own, because a wrong join is worse than a ' +
       'missing one. Give the reason and, when it is known, the file and line ' +
-      'where the handover happens.',
+      'where the handover happens. Two steps of the *same* chain can be ' +
+      'joined as well, when both of them are named: that is how one says ' +
+      'which of the two happens first.',
     parameters: {
       type: 'object',
       properties: {
@@ -2773,11 +2775,15 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         },
         from: {
           type: 'string',
-          description: 'The chain that comes first, by name.',
+          description:
+            'The chain that comes first, by name. The same chain as `to` ' +
+            'works too, when both steps are named.',
         },
         to: {
           type: 'string',
-          description: 'The chain that comes after, by name.',
+          description:
+            'The chain that comes after, by name. The same chain as `from` ' +
+            'works too, when both steps are named.',
         },
         from_entry: {
           type: 'object',
