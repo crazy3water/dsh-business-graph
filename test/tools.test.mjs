@@ -866,9 +866,13 @@ describe('the chain tools', () => {
       const result = await tool('business_chain').execute({ name: '告警', project_root: root })
       assert.ok(result.chain, 'the chain is there')
       assert.equal(result.chain.steps.length, 2)
-      assert.equal(result.chain.steps[0].method, 'GET')
+      // Nothing joins the two steps yet, so the order is the one a business
+      // happens in: it writes first, then it reads.
+      assert.equal(result.chain.steps[0].method, 'POST')
       assert.equal(result.chain.steps[0].chain.length, 1)
-      assert.equal(result.chain.steps[0].chain[0].symbol, 'list_alerts')
+      assert.equal(result.chain.steps[0].chain[0].symbol, 'create_alert')
+      assert.equal(result.chain.steps[1].method, 'GET')
+      assert.equal(result.chain.steps[1].chain[0].symbol, 'list_alerts')
     } finally {
       graph.close()
     }
