@@ -107,6 +107,21 @@ rules:
 
 图谱里画成 `link` 边；`business_seams` 列出的断点里，`code` 是代码上本来就挨着的，`missing` 是同一条链上相邻两步之间还什么都没有。
 
+### 3.3 链的两种形态
+
+一条业务链里的门，顺序从哪儿来？两种：
+
+| 形态 | 顺序从哪来 |
+| --- | --- |
+| **推出来的** | 断点和业务常见的先后（写、读、删）；没人写过，所以随时会被重算 |
+| **写定的** | 一个人（或读懂了代码的 AI）说哪扇门在前，链就照这个记 |
+
+「写定」的链落在 `api_chains`（名字、标题、说明）和 `api_chain_steps`（门和位置）两张表里。核心的命令行 `business-graph chain create|add|rm|move|set|delete` 写它，插件的 `business_chain_write` 工具写它。
+
+**手工加一扇门，就是在开一条链**——门是链的起点，所以 `boundary new --chain 夜班管道` 同时做两件事：把门放进图里，并且开出一条链。
+
+链被删掉的时候，门不会跟着消失：门离开这条链，还留在图里。
+
 ## 4. 存储布局
 
 数据库在核心自己的目录里，不在 DSH 的 state 域——这样脱离 harness 也能用：
@@ -117,7 +132,7 @@ rules:
 
 覆盖顺序：命令行 `--home` 或插件配置的 `home` → 环境变量 `BUSINESS_GRAPH_HOME` → `~/.business-graph`。插件配置还可以直接给 `databasePath`。
 
-用 `node:sqlite` 的 `DatabaseSync` 打开，WAL 模式，`foreign_keys` 打开，`SCHEMA_VERSION = 4`。表：
+用 `node:sqlite` 的 `DatabaseSync` 打开，WAL 模式，`foreign_keys` 打开，`SCHEMA_VERSION = 10`。表：
 
 | 表 | 作用 |
 | --- | --- |
@@ -126,6 +141,8 @@ rules:
 | `api_evidence` | 一行「规则 → 代码位置」，让「这条规则住在哪个文件」可以直接查 |
 | `api_profiles_fts` | FTS5 全文索引（trigram 分词），供需求评估检索 |
 | `chain_link_proposals` | 一行跨边界连接申请：两条链、理由、证据、状态；按 (project, from_chain, to_chain) 建索引 |
+| `api_chains` | 一条**被人写定**的业务链：名字、标题、说明、创建时间；没有被写定的链不占行，它是边界按名字分组出来的视图 |
+| `api_chain_steps` | 链上的一扇门和它的位置：`chain_id`、`entry_id`、`position`；位置是人写的，不是工具排的 |
 | `aliases` | 业务词 → 节点的别名，**唯一键 (project_id, normalized, target_id)** |
 | `audit` | 写入审计 |
 

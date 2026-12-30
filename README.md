@@ -140,8 +140,8 @@ button in the title bar.
 
 ### In the conversation (recommended)
 
-The plugin gives the agent sixteen tools. The first nine answer *what this
-product exposes*; the seven after them answer *what this product does, in
+The plugin gives the agent seventeen tools. The first nine answer *what this
+product exposes*; the eight after them answer *what this product does, in
 what order, and where was it cut in two*.
 
 | Tool | Purpose |
@@ -163,6 +163,7 @@ what order, and where was it cut in two*.
 | `business_propose_link` | Ask for two lines to be joined; the request waits for a person, because a wrong join is worse than a missing one. Give the reason, and the `via` — the table, the file or the topic the two stand on — when it is known |
 | `business_proposals` | The requests waiting for a decision, and the ones already decided |
 | `business_decide_proposals` | Approve or reject them; a rejected pair is not asked about again |
+| `business_chain_write` | **Write a chain down**: the order of the doors in it is somebody's decision, not the tool's guess. Create the chain, put a door in, move a door, take one out, name it, describe it, or drop the chain |
 
 A typical exchange:
 

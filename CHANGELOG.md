@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
+The order of the doors in a chain is somebody's decision, not the tool's guess.
+The agent can now write that order down.
+
+### Added
+
+- **`business_chain_write`** — write a chain down. The action `create` opens a
+  chain, `add` puts a door into it, `move` moves a door, `remove` takes one
+  out, `set` names and describes the chain, `delete` drops the chain and lets
+  the doors leave it. The doors themselves stay in the graph.
+- **`title` and `composed` on the chain tools** — `business_chain` and
+  `business_chains` now say what a chain is called and whether its order was
+  written down or worked out.
+
+### Changed
+
+- **The core is at 0.5.0** — the dependency moved from `^0.4.0` to
+  `^0.5.0`. The plugin gives the agent seventeen tools now.
+
+### Fixed
+
+- **Two type errors in the tool layer** — the link request renderer and the
+  chain writer had types that did not match the core. The plugin builds clean.
+
 ## [0.1.9] - 2026-12-31
 
 A rule and a door are two different things, so they no longer share a verb.

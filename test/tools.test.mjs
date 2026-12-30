@@ -38,6 +38,7 @@ const TOOL_NAMES = [
   'business_analyze_project',
   'business_chains',
   'business_chain',
+  'business_chain_write',
   'business_seams',
   'business_propose_link',
   'business_proposals',
@@ -59,6 +60,7 @@ const REQUIRED_ARGUMENTS = {
   business_analyze_project: [],
   business_chains: [],
   business_chain: ['name'],
+  business_chain_write: ['action', 'name'],
   business_seams: [],
   business_propose_link: ['from', 'to'],
   business_proposals: [],
@@ -1003,6 +1005,45 @@ describe('the chain tools', () => {
       assert.equal(result.chain.steps[0].chain[0].symbol, 'create_alert')
       assert.equal(result.chain.steps[1].method, 'GET')
       assert.equal(result.chain.steps[1].chain[0].symbol, 'list_alerts')
+    } finally {
+      graph.close()
+    }
+  })
+
+  it('writes a chain down and keeps the order it was given', async () => {
+    const { root } = makeRepository('chain-write')
+    const graph = makeProduct(root)
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      const written = await tool('business_chain_write').execute({
+        action: 'create',
+        name: '告警链',
+        title: '告警这一条线',
+        summary: '从写入到展示',
+        project_root: root,
+      })
+      assert.equal(written.chain.name, '告警链')
+      assert.equal(written.chain.title, '告警这一条线')
+
+      await tool('business_chain_write').execute({
+        action: 'add',
+        name: '告警链',
+        method: 'POST',
+        path: '/api/alerts',
+        at: 1,
+        project_root: root,
+      })
+
+      const read = await tool('business_chain').execute({
+        name: '告警链',
+        project_root: root,
+      })
+      assert.equal(read.chain.steps.length, 1)
+      assert.equal(read.chain.steps[0].method, 'POST')
+      assert.equal(read.chain.composed, true, 'the order was written down')
     } finally {
       graph.close()
     }

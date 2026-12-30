@@ -2285,7 +2285,9 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               properties: {
                 id: { type: 'string' },
                 name: { type: 'string' },
+                title: { type: 'string' },
                 summary: { type: 'string' },
+                composed: { type: 'boolean' },
                 steps: {
                   type: 'array',
                   items: {
@@ -2322,7 +2324,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                   },
                 },
               },
-              required: ['id', 'name', 'summary', 'steps', 'seams', 'links', 'files', 'gaps'],
+              required: ['id', 'name', 'title', 'summary', 'composed', 'steps', 'seams', 'links', 'files', 'gaps'],
             },
           },
           unchained: {
@@ -2400,7 +2402,9 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         chains: chains.map((chain) => ({
           id: chain.id,
           name: chain.name,
+          title: chain.title,
           summary: chain.summary,
+          composed: chain.composed,
           steps: chain.steps.map((step) => ({
             order: step.order,
             method: step.method,
@@ -2493,7 +2497,9 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                 properties: {
               id: { type: 'string' },
               name: { type: 'string' },
+              title: { type: 'string' },
               summary: { type: 'string' },
+              composed: { type: 'boolean' },
               steps: {
                 type: 'array',
                 items: {
@@ -2616,7 +2622,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               },
               files: { type: 'array', items: { type: 'string' } },
             },
-                required: ['id', 'name', 'summary', 'steps', 'links', 'gaps', 'files'],
+                required: ['id', 'name', 'title', 'summary', 'composed', 'steps', 'links', 'gaps', 'files'],
               },
               { type: 'null' },
             ],
@@ -2684,7 +2690,9 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           ? {
               id: result.chain.id,
               name: result.chain.name,
+              title: result.chain.title,
               summary: result.chain.summary,
+              composed: result.chain.composed,
               steps: result.chain.steps.map((step) => ({
                 order: step.order,
                 method: step.method,
@@ -2755,6 +2763,218 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
       title: 'Read one business chain',
       kind: 'other',
       rawInput: str((args as { name?: string })?.name),
+    }),
+  }
+
+  const chainWrite: ToolDefinition = {
+    name: 'business_chain_write',
+    description:
+      'Write a chain down, so that its order is a decision instead of a guess. ' +
+      'A chain is a name and an order of doors; a chain that was never written ' +
+      'down has an order worked out from the code. Use "create" to start a ' +
+      'chain (the doors it already has are kept), "add" to put a door into ' +
+      'it, "move" to change where a door sits, "remove" to take a door out, ' +
+      '"set" to name the chain or say what it is about, and "delete" to drop ' +
+      'the chain — the doors themselves stay. Read a chain with ' +
+      '`business_chain` first, and use `business_chains` to see which chains ' +
+      'exist.',
+    parameters: {
+      type: 'object',
+      properties: {
+        project_root: {
+          type: 'string',
+          description: 'Absolute path of the repository. Optional.',
+        },
+        action: {
+          type: 'string',
+          enum: ['create', 'add', 'remove', 'move', 'set', 'delete'],
+          description: 'What to do to the chain.',
+        },
+        name: {
+          type: 'string',
+          description: 'The name of the chain.',
+        },
+        method: {
+          type: 'string',
+          description: 'The door to work on: its method, e.g. GET.',
+        },
+        path: {
+          type: 'string',
+          description: 'The door to work on: its path, e.g. /api/orders.',
+        },
+        at: {
+          type: 'number',
+          description: 'Where to put the door when adding it (1 is first).',
+        },
+        to: {
+          type: 'number',
+          description: 'Where to move the door (1 is first).',
+        },
+        title: {
+          type: 'string',
+          description: 'A short name for the chain.',
+        },
+        summary: {
+          type: 'string',
+          description: 'What the chain is about, in one or two sentences.',
+        },
+      },
+      required: ['action', 'name'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          project: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              root_path: { type: 'string' },
+            },
+            required: ['id', 'name', 'root_path'],
+          },
+          action: { type: 'string' },
+          chain: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              name: { type: 'string' },
+              title: { type: 'string' },
+              summary: { type: 'string' },
+              steps: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    order: { type: 'number' },
+                    method: { type: 'string' },
+                    path: { type: 'string' },
+                    title: { type: 'string' },
+                  },
+                  required: ['order', 'method', 'path'],
+                },
+              },
+              unplaced: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    method: { type: 'string' },
+                    path: { type: 'string' },
+                    title: { type: 'string' },
+                  },
+                  required: ['method', 'path'],
+                },
+              },
+            },
+            required: ['name', 'steps'],
+          },
+          warnings: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['project', 'action', 'chain', 'warnings'],
+      },
+      render: (_args, value) => {
+        const result = value as {
+          action: string
+          chain: {
+            name: string
+            title?: string
+            steps: Array<{ order: number; method: string; path: string }>
+            unplaced?: Array<{ method: string; path: string }>
+          }
+        }
+        const steps = result.chain.steps
+          .map((step) => `  ${step.order}. ${step.method} ${step.path}`)
+          .join('\n')
+        const unplaced = result.chain.unplaced?.length
+          ? `\n  还没编排进去的门：${result.chain.unplaced.map((entry) => `${entry.method} ${entry.path}`).join(', ')}`
+          : ''
+        return [
+          {
+            type: 'text',
+            text: `${result.action}: ${result.chain.name}${result.chain.title ? `  ${result.chain.title}` : ''}\n${steps}${unplaced}`,
+          },
+        ]
+      },
+    },
+    async execute(args) {
+      const input = (args ?? {}) as Record<string, unknown>
+      const { root, guessed } = resolveRoot(context, str(input.project_root))
+      const action = str(input.action).trim().toLowerCase()
+      const name = str(input.name).trim()
+      if (!name) throw new Error('name is required')
+      const method = str(input.method).trim().toUpperCase()
+      const path = str(input.path).trim()
+      let result
+      switch (action) {
+        case 'create':
+          result = await context.service.chainCreate(root, {
+            name,
+            title: trimmed(input.title),
+            summary: trimmed(input.summary),
+          })
+          break
+        case 'add':
+          result = await context.service.chainAdd(root, { name, method, path, at: num(input.at) })
+          break
+        case 'remove':
+          result = await context.service.chainRemove(root, { name, method, path })
+          break
+        case 'move': {
+          const to = num(input.to)
+          if (to === undefined) throw new Error('to is required when moving a door')
+          result = await context.service.chainMove(root, { name, method, path, to })
+          break
+        }
+        case 'set':
+          result = await context.service.chainSet(root, {
+            name,
+            title: trimmed(input.title),
+            summary: trimmed(input.summary),
+          })
+          break
+        case 'delete':
+          result = await context.service.chainDelete(root, name)
+          break
+        default:
+          throw new Error('action must be create, add, remove, move, set or delete')
+      }
+      return {
+        project: {
+          id: result.project.id,
+          name: result.project.name,
+          root_path: result.project.rootPath,
+        },
+        action,
+        chain: {
+          name: result.name,
+          ...(result.title === undefined ? {} : { title: result.title }),
+          ...(result.summary === undefined ? {} : { summary: result.summary }),
+          steps: result.steps.map((step) => ({
+            order: step.order,
+            method: step.method,
+            path: step.path,
+            ...(step.title === undefined ? {} : { title: step.title }),
+          })),
+          unplaced: result.unplaced.map((entry) => ({
+            method: entry.method,
+            path: entry.path,
+            ...(entry.title === undefined ? {} : { title: entry.title }),
+          })),
+        },
+        warnings: guessed ? [`the repository was guessed: ${root}`] : [],
+      }
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title: 'Write a business chain down',
+      kind: 'other',
+      rawInput: str((args as { action?: string })?.action),
     }),
   }
 
@@ -3029,6 +3249,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
             to_path: string
             reason: string
             status: string
+            via?: string
           }
         }
         return [
@@ -3371,6 +3592,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
     disposers.push(ctx.tools.register(analyzeProject))
     disposers.push(ctx.tools.register(chains))
     disposers.push(ctx.tools.register(chain))
+    disposers.push(ctx.tools.register(chainWrite))
     disposers.push(ctx.tools.register(seams))
     disposers.push(ctx.tools.register(proposeLink))
     disposers.push(ctx.tools.register(proposals))

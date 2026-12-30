@@ -143,6 +143,7 @@ describe('the plugin on the host', () => {
         'business_boundary',
         'business_catalog',
         'business_chain',
+        'business_chain_write',
         'business_chains',
         'business_confirm',
         'business_coverage',
@@ -187,7 +188,7 @@ describe('the plugin on the host', () => {
 
   it('takes the tools off the host when it is unloaded', async () => {
     const context = await startPlugin()
-    assert.equal(context.registered.length, 17)
+    assert.equal(context.registered.length, 18)
     context.unload()
     assert.equal(context.registered.length, 0)
     assert.equal(context.routes.length, 0)
