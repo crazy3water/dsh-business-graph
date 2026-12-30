@@ -559,6 +559,69 @@ describe('the tools', () => {
     }
   })
 
+  it('finds the doors the rules point at and puts them in the graph', async () => {
+    const { root } = makeRepository('boundary-scan')
+    const file = 'backend/app/rpc/order_service.py'
+    mkdirSync(dirname(join(root, file)), { recursive: true })
+    writeFileSync(
+      join(root, file),
+      ['@RPC', 'class OrderService:', '    def create(self):', '        return 1', ''].join('\n'),
+    )
+    const graph = freshGraph()
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      await tool('business_boundary').execute({
+        action: 'add',
+        name: 'rpc-classes',
+        kind: 'rpc',
+        annotation: ['@RPC'],
+        glob: '**/rpc/**',
+        scope: 'class',
+        identity_template: '{class}',
+        chain: '订单',
+        project_root: root,
+      })
+
+      const scanned = await tool('business_boundary').execute({
+        action: 'scan',
+        project_root: root,
+      })
+      assert.equal(scanned.doors.length, 1, 'the rpc class was found')
+      assert.equal(scanned.doors[0].identity, 'OrderService')
+      assert.equal(scanned.doors[0].kind, 'rpc')
+      assert.equal(scanned.written, 1)
+    } finally {
+      graph.close()
+    }
+  })
+
+  it('puts a door in by hand — that is how a chain begins', async () => {
+    const { root } = makeRepository('boundary-new')
+    const graph = freshGraph()
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      const added = await tool('business_boundary').execute({
+        action: 'new',
+        kind: 'job',
+        identity: 'nightly.pipeline',
+        chain: '盘后管道',
+        title: '盘后同步',
+        project_root: root,
+      })
+      assert.equal(added.written, 1)
+      assert.equal(added.doors[0].identity, 'nightly.pipeline')
+      assert.equal(added.doors[0].chain, '盘后管道')
+    } finally {
+      graph.close()
+    }
+  })
+
   it('lists the routes of an indexed project in the catalogue', async () => {
     const { root } = makeRepository('catalogue')
     const graph = freshGraph({

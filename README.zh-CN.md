@@ -113,7 +113,7 @@ npm i -g business-graph
 | `business_paths` | **需求评估用的工具**：改这个词会碰到什么——已知规则、还没沉淀规则的决策点、知识缺口，以及一个粗略的工作量等级 |
 | `business_confirm` | 把一条业务规则写进图里，锚点是分析时报告过的 `文件:行号`；**没有证据的规则会被拒绝** |
 | `business_describe` | **给入口起名字**：它属于哪条业务链、产品怎么称呼它、一句话说明它做什么。分析说了代码在做什么，这一条说业务怎么叫它 |
-| `business_boundary` | **索引里看不到的那些门**：RPC 服务、队列消费者、定时任务。规则写在仓库里（`.business-graph/boundaries.yaml`），跟它描述的代码放在一起 |
+| `business_boundary` | **索引里看不到的那些门**：RPC 服务、队列消费者、定时任务。规则写在仓库里（`.business-graph/boundaries.yaml`），跟它描述的代码放在一起。动作 `scan` 跑一遍规则、把找到的门写进图里；动作 `new` 手工放进一扇门——手工加门，就是一条链的开始 |
 | `business_review` | **一次判一整轮**：哪些决策点是业务规则、哪些只是技术分支，一次调用写完。确认的点落成规则；否决的点被记成「看过了，这里没有业务知识」，下轮不再打扰 |
 | `business_coverage` | **知识覆盖率地图**：五个维度（入口、能力、规则、决策、业务链）和每个入口一行，最黑的排在最前——团队知道什么、还缺什么 |
 | `business_graph` | 整张图，以点和边的形式返回：能力、入口、规则、承载它们的代码决策，以及中间的符号 |
@@ -170,6 +170,14 @@ for rule in rules:                       # 规则来自数据库……
 索引里看不到的那扇门也一样。AI 读代码认出了一个 RPC 服务，就把它怎么认写下来：
 
 > AI：（调用 `business_boundary`，动作 `add`，名字 `rpc-classes`，类型 `rpc`，注解 `@RPC`，路径 `**/rpc/**`）
+
+然后把这些门找出来、写进图里：
+
+> AI：（调用 `business_boundary`，动作 `scan`）
+
+规则指不到的门——比如代码里直接调调度器注册进去的定时任务——就手工放进去，这正是一条链的开始：
+
+> AI：（调用 `business_boundary`，动作 `new`，类型 `job`，身份 `nightly.pipeline`，文件 `backend/app/jobs/nightly.py`，链 `盘后管道`）
 
 规则落在仓库里的 `.business-graph/boundaries.yaml`，跟着它描述的代码一起评审、一起进版本库。
 

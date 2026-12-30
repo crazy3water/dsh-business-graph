@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-31
+
+A boundary is the start of a chain. The agent can now find the doors the
+index does not know, and put one in by hand.
+
+### Added
+
+- **`business_boundary` with the action `scan`** — reads the boundary rules
+  of the repository, finds the doors they point at and puts them into the
+  graph. The rule that names the kind of a door now decides the kind of the
+  door, and the identity of the rule decides the identity of the door.
+- **`business_boundary` with the action `new`** — puts one door in by hand:
+  the kind, the identity, the place in the code, the chain it starts. Adding
+  a door by hand is how a chain begins.
+- **The flags of a door are read as values** — `--file`, `--line` and
+  `--symbol` were switches, so the words behind them were thrown away and
+  the door came out with no code behind it.
+
+### Changed
+
+- **The rule's own fields are named for what they are** — `identity` became
+  `identity_template` and `symbol` became `symbol_pattern`, so the identity
+  of a door and the identity of a rule no longer share a name.
+- **The core is `^0.4.0`** — the version the tool reports is the version that
+  was published.
+
+### Fixed
+
+- **The glob of a rule really matches** — `**/rpc/**` became a pattern no
+  file could satisfy.
+- **A rule with `scope: method` and no class names the door** — the
+  identity was empty and the door was dropped.
+- **The definition behind a door is found** — a module-level function no
+  longer inherits the class that stood further up the file.
+- **Two doors that share a helper are not neighbours** — the chain behind an
+  RPC tool ends in the same `_call` as every other one.
+
 ## [0.1.7] - 2026-12-31
 
 The seams said "use `business link`" — a command that never existed. The

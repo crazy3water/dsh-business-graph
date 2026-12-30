@@ -60,6 +60,8 @@ import {
   tracePaths,
 } from 'business-graph'
 
+import type { EntryKind } from 'business-graph'
+
 import type { BoundaryRule } from 'business-graph'
 
 import type { GraphContext } from './context'
@@ -1131,18 +1133,48 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
       'recognise them — the annotation they carry, the path they live in, the ' +
       'shape of their name — and the rules live in the repository, in ' +
       '.business-graph/boundaries.yaml, next to the code they talk about. ' +
-      'Use it after reading the code and recognising a door the index missed.',
+      'Use it after reading the code and recognising a door the index missed. ' +
+      'The "scan" action runs the rules and puts the doors it finds into the ' +
+      'graph; the "new" action puts one door in by hand — adding a door by ' +
+      'hand is how a chain begins.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'add', 'remove'],
-          description: 'What to do with the rules. "list" reads them.',
+          enum: ['list', 'add', 'remove', 'scan', 'new'],
+          description:
+            'What to do. "list" reads the rules, "add" writes one, "remove" ' +
+            'takes one away, "scan" runs the rules and records the doors it ' +
+            'finds, "new" puts one door in by hand.',
         },
         name: {
           type: 'string',
           description: 'The name of the rule, e.g. "rpc-classes".',
+        },
+        identity: {
+          type: 'string',
+          description:
+            'How the door is addressed, e.g. "OrderService#createOrder". ' +
+            'Required by the "new" action.',
+        },
+        file: {
+          type: 'string',
+          description: 'Where the door lives, e.g. "app/rpc/order.py".',
+        },
+        line: {
+          type: 'number',
+          description: 'The line the door starts at.',
+        },
+        symbol: {
+          type: 'string',
+          description:
+            'The name of the definition behind the door, when it is not ' +
+            'written down.',
+        },
+        dry_run: {
+          type: 'boolean',
+          description: 'Only look, do not write. For the "scan" action.',
         },
         kind: {
           type: 'string',
@@ -1158,7 +1190,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           type: 'string',
           description: 'The path the symbol lives in, e.g. "**/rpc/**".',
         },
-        symbol: {
+        symbol_pattern: {
           type: 'string',
           description: 'The shape of the name of the symbol, e.g. "run_*".',
         },
@@ -1167,10 +1199,11 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           enum: ['class', 'method'],
           description: 'Whether the rule names a class or a method.',
         },
-        identity: {
+        identity_template: {
           type: 'string',
           description:
-            'How the boundary is addressed, e.g. "{package}.{class}#{method}".',
+            'How a rule names the boundary it finds, e.g. ' +
+            '"{package}.{class}#{method}".',
         },
         chain: {
           type: 'string',
@@ -1194,37 +1227,58 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         properties: {
           action: { type: 'string' },
           file: { type: 'string', description: 'Where the rules live.' },
-          rules: {
+          rules: { type: 'array', items: { type: 'object' } },
+          written: { type: 'number', description: 'How many doors were recorded.' },
+          kept: { type: 'number', description: 'How many keep the name a person gave them.' },
+          doors: {
             type: 'array',
             items: {
               type: 'object',
               additionalProperties: false,
               properties: {
-                name: { type: 'string' },
                 kind: { type: 'string' },
-                scope: { type: 'string' },
-                annotations: { type: 'array', items: { type: 'string' } },
-                path: { type: 'string' },
-                symbol: { type: 'string' },
                 identity: { type: 'string' },
+                symbol: { type: 'string' },
+                file: { type: 'string' },
+                line: { type: 'number' },
                 chain: { type: 'string' },
-                title: { type: 'string' },
               },
-              required: ['name', 'kind'],
+              required: ['kind', 'identity'],
             },
           },
         },
-        required: ['action', 'file', 'rules'],
+        required: ['action', 'file'],
       },
       render: (_args, value) => {
-        const row = value as { action: string; file: string; rules: Array<{ name: string }> }
-        const lines = row.rules.map((rule) => `  - ${rule.name}`)
+        const row = value as {
+          action: string
+          file: string
+          rules?: Array<{ name: string }>
+          written?: number
+          doors?: Array<{ identity: string; kind: string; file: string; line: number }>
+        }
+        const rules = (row.rules ?? []).map((rule) => `  - ${rule.name}`)
+        const doors = (row.doors ?? []).map(
+          (door) => `  - ${door.identity}  [${door.kind}]  ${door.file}:${door.line}`,
+        )
+        const head = `${row.action} → ${row.file}`
+        if (row.doors) {
+          return [
+            {
+              type: 'text',
+              text:
+                `${head}\n` +
+                (doors.length > 0
+                  ? doors.join('\n')
+                  : '  （没有找到门）') +
+                (row.written === undefined ? '' : `\n  记下 ${row.written} 个门`),
+            },
+          ]
+        }
         return [
           {
             type: 'text',
-            text:
-              `${row.action} → ${row.file}\n` +
-              (lines.length > 0 ? lines.join('\n') : '  （没有边界规则）'),
+            text: `${head}\n` + (rules.length > 0 ? rules.join('\n') : '  （没有边界规则）'),
           },
         ]
       },
@@ -1254,6 +1308,64 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         }
       }
 
+      if (action === 'scan') {
+        const result = await context.service.scanBoundaries(root, {
+          write: !bool(input.dry_run),
+        })
+        return {
+          action,
+          file,
+          rules: result.rules,
+          written: result.written,
+          kept: result.kept,
+          doors: result.candidates.map((candidate) => ({
+            kind: candidate.kind,
+            identity: candidate.identity,
+            symbol: candidate.symbol,
+            file: candidate.file,
+            line: candidate.line,
+            chain: candidate.chain,
+          })),
+        }
+      }
+
+      if (action === 'new') {
+        const kind = trimmed(input.kind)
+        if (!kind) throw new Error('business_boundary new requires kind')
+        if (!(BOUNDARY_KINDS as readonly string[]).includes(kind)) {
+          throw new Error(`business_boundary new: kind must be one of ${BOUNDARY_KINDS.join(', ')}`)
+        }
+        const identity = trimmed(input.identity)
+        if (!identity) throw new Error('business_boundary new requires identity')
+        const entry = await context.service.addBoundary(root, {
+          kind: kind as EntryKind,
+          identity,
+          file: trimmed(input.file),
+          line: num(input.line),
+          symbol: trimmed(input.symbol),
+          chain: trimmed(input.chain),
+          title: trimmed(input.title),
+          summary: trimmed(input.summary),
+        })
+        return {
+          action,
+          file,
+          rules: loadBoundaryRules(root).length,
+          written: 1,
+          kept: 0,
+          doors: [
+            {
+              kind: entry.entryKind,
+              identity: entry.path,
+              symbol: entry.entrySymbol ?? '',
+              file: entry.entryFile ?? '',
+              line: entry.entryLine ?? 0,
+              chain: entry.product,
+            },
+          ],
+        }
+      }
+
       const name = str(input.name).trim()
       if (!name) throw new Error('business_boundary requires name')
 
@@ -1278,7 +1390,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           ? (input.annotation as unknown[]).map((item) => String(item)).filter(Boolean)
           : []
         const glob = trimmed(input.glob)
-        const symbol = trimmed(input.symbol)
+        const symbol = trimmed(input.symbol_pattern)
         if (annotations.length > 0 || glob || symbol) {
           rule.match = {}
           if (annotations.length > 0) rule.match.annotations = annotations
@@ -1287,7 +1399,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         }
         const scope = trimmed(input.scope)
         if (scope === 'class' || scope === 'method') rule.scope = scope
-        const identity = trimmed(input.identity)
+        const identity = trimmed(input.identity_template)
         if (identity) rule.identity = identity
         const chain = trimmed(input.chain)
         if (chain) rule.chain = chain
@@ -1306,7 +1418,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         }
       }
 
-      throw new Error('business_boundary: action must be list, add or remove')
+      throw new Error('business_boundary: action must be list, add, remove, scan or new')
     },
     presentCall: (args) => ({
       card: 'generic',
