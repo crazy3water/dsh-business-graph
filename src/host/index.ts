@@ -26,6 +26,7 @@ import { databasePath } from 'business-graph'
 
 import { registerGraphRoutes } from './ipc'
 import type { GraphContext } from './context'
+import { registerBusinessSkill } from './skill'
 import { registerGraphTools } from './tools'
 
 /** Plugin identity inside the harness. */
@@ -35,9 +36,10 @@ export const name = 'dsh-business-graph'
  * Host services this plugin needs.
  *
  * `connection` carries the Fetch routes the sidebar panel calls, `tools` is
- * the registry the agent-facing tools are registered with.
+ * the registry the agent-facing tools are registered with, `skills` is the
+ * catalogue the agent's working method is published to.
  */
-export const inject = ['connection', 'tools']
+export const inject = ['connection', 'tools', 'skills']
 
 /**
  * Configuration of the plugin.
@@ -154,10 +156,11 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   // Registrations that the plugin does not own.
   //
   // The IPC routes belong to this plugin's own context, so cordis disposes
-  // them when the plugin unloads. The tool registry does not: it is a service
-  // of its own, and a registration made through it is an effect of *its*
-  // context. The disposer is collected here and called by hand, otherwise the
-  // tools would survive the plugin and stay in every request's schema.
+  // them when the plugin unloads. The tool registry and the skill catalogue
+  // do not: they are services of their own, and a registration made through
+  // them is an effect of *their* context. The disposer is collected here and
+  // called by hand, otherwise the tools would survive the plugin and stay in
+  // every request's schema.
   const disposers: (() => void | Promise<void>)[] = []
   let unloaded = false
 
@@ -165,6 +168,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     try {
       registerGraphRoutes(ctx, context)
       disposers.push(registerGraphTools(ctx, context))
+      disposers.push(registerBusinessSkill(ctx))
     } catch (error) {
       // A registration that failed must not leave the database open: the
       // effect never finishes, so its disposer is never installed.
@@ -176,9 +180,24 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     )
     return async () => {
       unloaded = true
-      for (const dispose of disposers.splice(0).reverse()) {
+      // Every disposer is called before the first one is awaited: a host that
+      // asks "what does this plugin offer?" right after the unload must not
+      // find the tools still registered.
+      const pending = disposers.splice(0).reverse().map((dispose) => {
         try {
-          await dispose()
+          return dispose()
+        } catch (error) {
+          warn(
+            ctx,
+            'a registration could not be released (%s)',
+            (error as Error)?.message ?? String(error),
+          )
+          return undefined
+        }
+      })
+      for (const result of pending) {
+        try {
+          await result
         } catch (error) {
           warn(
             ctx,
@@ -205,3 +224,4 @@ export {
 } from 'business-graph'
 export { registerGraphRoutes } from './ipc'
 export { registerGraphTools } from './tools'
+export { registerBusinessSkill, SKILL_NAME } from './skill'

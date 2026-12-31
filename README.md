@@ -187,6 +187,26 @@ that entry's call chain and branches into the knowledge base. The agent then rec
 branch is the business convention and pins it with `business_confirm`. What nobody has recognised
 yet stays a candidate, waiting in the graph.
 
+### The working method, as a skill
+
+The tools say what every call does; the **skill** says what to do with them, in
+what order, and what the agent must not do. It ships inside the plugin
+(`assets/skills/business-graph/SKILL.md`), so a profile that installs the
+plugin gets the method with it — there is no second file to copy and no
+setting to turn on.
+
+| | |
+| --- | --- |
+| What it is | A short instruction set: how a business term is resolved, how a requirement is checked against what the code actually does, how a chain is read, and when to stop and ask a person |
+| Where it comes from | `assets/skills/business-graph/SKILL.md` in this package |
+| Who it is for | The model. It is loaded when a task needs product meaning, not when a task is a plain code change |
+| What it forbids | Guessing from names, writing a rule without a `file:line`, approving its own request, asking about a rejected pair again |
+
+The agent loads it the way it loads any other skill; the catalogue picks it up
+from the plugin. A person who wants a different method writes their own
+`business-graph` skill in a project or user directory — theirs wins over this
+one.
+
 ### When two entries are one business
 
 There is one shape of product the static analyser cannot follow on its own:

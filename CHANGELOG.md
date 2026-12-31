@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
+The plugin now ships its working method as a skill, so an agent that has the
+tools also has the way to use them.
+
+### Added
+
+- **A skill inside the package** — `assets/skills/business-graph/SKILL.md` is
+  registered with the harness skill catalogue when the plugin loads. It tells
+  the agent what to do with the eighteen tools, in what order, and what it
+  must not do: guess from a name, write a rule without a `file:line`, approve
+  its own request, or ask about a pair that was rejected.
+- **The catalogue sees it without configuration** — the skill is published
+  with the same shape the bundled skills use, so the agent loads it the way it
+  loads any other. A skill of the same name in a project or user directory
+  replaces this one.
+
+### Changed
+
+- **The tools are released together** — unloading the plugin now takes the
+  tools and the skill off the host in one step, synchronously, so a host that
+  asks what the plugin offers right after the unload gets the truth.
+
 ## [0.3.1] - 2026-12-31
 
 ### Added

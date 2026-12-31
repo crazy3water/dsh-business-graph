@@ -35,10 +35,13 @@ function hostContext() {
   const registered = []
   const routes = []
   const disposers = []
+  const skillProviders = []
   const context = {
     /** What the plugin registered on the host. */
     registered,
     routes,
+    /** The skill providers the plugin registered on. */
+    skillProviders,
     /** The tool registry the plugin registers on. */
     tools: {
       register(definition) {
@@ -58,6 +61,17 @@ function hostContext() {
             if (index >= 0) routes.splice(index, 1)
           }
         },
+      },
+    },
+    /** The skill catalogue the plugin publishes its working method to. */
+    skills: {
+      registerProvider(create) {
+        const provider = create({ invalidate() {} })
+        skillProviders.push(provider)
+        return function unregisterProvider() {
+          const index = skillProviders.indexOf(provider)
+          if (index >= 0) skillProviders.splice(index, 1)
+        }
       },
     },
     logger: { info() {}, warn() {}, error() {} },
@@ -192,6 +206,20 @@ describe('the plugin on the host', () => {
     context.unload()
     assert.equal(context.registered.length, 0)
     assert.equal(context.routes.length, 0)
+  })
+
+  it('publishes its working method as a skill', async () => {
+    const context = await startPlugin()
+    try {
+      assert.equal(context.skillProviders.length, 1)
+      const { candidates } = await context.skillProviders[0].list({})
+      assert.equal(candidates.length, 1)
+      assert.equal(candidates[0].name, 'business-graph')
+      assert.ok(candidates[0].description.length > 0)
+    } finally {
+      context.unload()
+    }
+    assert.equal(context.skillProviders.length, 0)
   })
 
   it('answers the graph with a warning when nothing is known yet', async () => {
