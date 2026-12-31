@@ -1040,6 +1040,15 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           type: 'string',
           description: 'One sentence: what the entry does for the caller.',
         },
+        lane: {
+          type: 'string',
+          description:
+            'The lane the entry works in — who is answerable for it, e.g. ' +
+            '"交易台" or "监控服务". The swimlane puts every step of a chain in ' +
+            'the row of its lane, so this is the row the step is drawn in. ' +
+            'Leave it out and the row is worked out from the module the code ' +
+            'lives in.',
+        },
         project_root: {
           type: 'string',
           description: 'Absolute path of the repository. Optional.',
@@ -1058,6 +1067,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           title: { type: 'string' },
           summary: { type: 'string' },
           chain: { type: 'string' },
+          lane: { type: 'string' },
           status: { type: 'string' },
           changed: {
             type: 'array',
@@ -1065,7 +1075,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
             description: 'Which parts of the description actually changed.',
           },
         },
-        required: ['profile_id', 'method', 'path', 'title', 'summary', 'chain', 'status', 'changed'],
+        required: ['profile_id', 'method', 'path', 'title', 'summary', 'chain', 'lane', 'status', 'changed'],
       },
       render: (_args, value) => {
         const row = value as {
@@ -1073,6 +1083,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           path: string
           title: string
           chain: string
+          lane: string
           changed: string[]
         }
         return [
@@ -1082,6 +1093,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               `已描述 ${row.method} ${row.path}\n` +
               `  名称: ${row.title || '—'}\n` +
               `  业务链: ${row.chain || '—'}\n` +
+              `  泳道: ${row.lane || '—（按代码里的模块）'}\n` +
               (row.changed.length > 0 ? `  改动: ${row.changed.join(', ')}` : '  改动: 无'),
           },
         ]
@@ -1101,6 +1113,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         chain: trimmed(input.chain),
         title: trimmed(input.title),
         summary: trimmed(input.summary),
+        lane: trimmed(input.lane),
       })
       const profile = result.profile
 
@@ -1111,6 +1124,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         title: profile.title,
         summary: profile.summary,
         chain: profile.product,
+        lane: profile.lane ?? '',
         status: profile.status,
         changed: Object.entries(result.changed)
           .filter(([, value]) => value)
@@ -2539,6 +2553,24 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                     summary: { type: 'string' },
                     product: { type: 'string' },
                     status: { type: 'string' },
+                    lane: { type: 'string' },
+                    lane_source: { type: 'string' },
+                    branches: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                          id: { type: 'string' },
+                          file: { type: 'string' },
+                          line: { type: 'number' },
+                          kind: { type: 'string' },
+                          text: { type: 'string' },
+                          condition: { type: 'string' },
+                        },
+                        required: ['id', 'file', 'line', 'kind'],
+                      },
+                    },
                     seam_in: {
                       oneOf: [
                         {
@@ -2549,6 +2581,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                             detail: { type: 'string' },
                             status: { type: 'string' },
                             via: { type: 'string' },
+                            channel: { type: 'string' },
+                            retry: { type: 'string' },
                             source_name: { type: 'string' },
                             site_file: { type: 'string' },
                             site_line: { type: 'number' },
@@ -2670,7 +2704,15 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               path: string
               rules: unknown[]
               chain: unknown[]
-              seam_in: { detail: string; kind?: string } | null
+              lane?: string
+              branches?: unknown[]
+              seam_in: {
+                detail: string
+                kind?: string
+                channel?: string
+                retry?: string
+                via?: string
+              } | null
               gaps: Array<{ message: string }>
             }>
             gaps: Array<{ message: string }>
@@ -2683,8 +2725,11 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
         const steps = result.chain.steps
           .map(
             (step) =>
-              `  ${step.order}. ${step.method} ${step.path} — ${step.rules.length} 条规则, ` +
-              `${step.chain.length} 个代码点${step.seam_in ? `\n     ${step.seam_in.kind === 'link' ? '写下的关系' : '接缝'}: ${step.seam_in.detail}` : ''}` +
+              `  ${step.order}. ${step.method} ${step.path}${step.lane ? ` [${step.lane}]` : ''} — ${step.rules.length} 条规则, ` +
+              `${step.chain.length} 个代码点${step.branches && step.branches.length ? `, ${step.branches.length} 处分叉` : ''}` +
+              `${step.seam_in ? `\n     ${step.seam_in.kind === 'link' ? '写下的关系' : '接缝'}: ${step.seam_in.detail}` : ''}` +
+              `${step.seam_in && step.seam_in.channel ? `\n     怎么过去的: ${step.seam_in.channel}` : ''}` +
+              `${step.seam_in && step.seam_in.retry ? `\n     不回来看怎么办: ${step.seam_in.retry}` : ''}` +
               `${step.gaps.length ? `\n     未知: ${step.gaps.map((gap) => gap.message).join('; ')}` : ''}`,
           )
           .join('\n')
@@ -2728,6 +2773,16 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                 summary: step.summary,
                 product: step.product,
                 status: step.status,
+                lane: step.lane ?? '',
+                lane_source: step.laneSource ?? 'module',
+                branches: (step.branches ?? []).map((branch) => ({
+                  id: branch.id,
+                  file: branch.file,
+                  line: branch.line,
+                  kind: branch.kind,
+                  text: branch.text,
+                  condition: branch.condition,
+                })),
                 seam_in: (() => {
                   // What a person wrote down comes first: it says why one step
                   // hands its result to the next. The seam of the code is what
@@ -2739,6 +2794,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                     detail: seam.detail,
                     status: seam.status,
                     ...(seam.via === undefined ? {} : { via: seam.via }),
+                    ...(seam.channel === undefined ? {} : { channel: seam.channel }),
+                    ...(seam.retry === undefined ? {} : { retry: seam.retry }),
                     ...(seam.site === undefined
                       ? {}
                       : { site_file: seam.site.file, site_line: seam.site.line }),
@@ -3274,6 +3331,20 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
             'queue topic. The tool never works it out — only somebody who ' +
             'read the code knows it, so write it down here.',
         },
+        channel: {
+          type: 'string',
+          description:
+            'How the two talk to each other: rpc, mq, http. The code says ' +
+            'which function calls which; it never says the call goes over the ' +
+            'wire. Write it down here and the sequence diagram shows it.',
+        },
+        retry: {
+          type: 'string',
+          description:
+            'What happens when the call does not come back: the number of ' +
+            'tries, the back-off, the queue that swallows it. Write it down ' +
+            'here and the sequence diagram shows it.',
+        },
         evidence: {
           type: 'array',
           items: { type: 'string' },
@@ -3309,6 +3380,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               to_path: { type: 'string' },
               reason: { type: 'string' },
               via: { type: 'string' },
+              channel: { type: 'string' },
+              retry: { type: 'string' },
               evidence: { type: 'array', items: { type: 'string' } },
               status: { type: 'string' },
               actor: { type: 'string' },
@@ -3331,6 +3404,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
             reason: string
             status: string
             via?: string
+            channel?: string
+            retry?: string
           }
         }
         return [
@@ -3342,6 +3417,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               `${result.proposal.to_method} ${result.proposal.to_path}\n` +
               `  ${result.proposal.reason}\n` +
               (result.proposal.via ? `  via ${result.proposal.via}\n` : '') +
+              (result.proposal.channel ? `  怎么过去的: ${result.proposal.channel}\n` : '') +
+              (result.proposal.retry ? `  不回来看怎么办: ${result.proposal.retry}\n` : '') +
               `  等一个人来批准。`,
           },
         ]
@@ -3363,6 +3440,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           : {}),
         reason: trimmed(input.reason),
         via: trimmed(input.via),
+        channel: trimmed(input.channel),
+        retry: trimmed(input.retry),
         evidence: Array.isArray(input.evidence)
           ? input.evidence.map((item) => String(item))
           : undefined,
@@ -3384,6 +3463,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           to_path: proposal.to.path,
           reason: proposal.reason,
           via: proposal.via,
+          channel: proposal.channel,
+          retry: proposal.retry,
           evidence: proposal.evidence,
           status: proposal.status,
           actor: proposal.actor,

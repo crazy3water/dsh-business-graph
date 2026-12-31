@@ -1277,4 +1277,65 @@ describe('the chain tools', () => {
       graph.close()
     }
   })
+
+  it('keeps the lane, the way two chains talk, and what happens when nothing comes back', async () => {
+    const { root } = makeRepository('lane-and-channel')
+    const graph = freshGraph()
+    try {
+      graph.store.upsertProject({ rootPath: root })
+      graph.store.saveProfile({
+        projectId: graph.store.listProjects()[0].id,
+        method: 'GET',
+        path: '/api/alerts',
+        title: '',
+        rules: [],
+        product: '预警中心',
+      })
+      graph.store.saveProfile({
+        projectId: graph.store.listProjects()[0].id,
+        method: 'POST',
+        path: '/api/orders',
+        title: '',
+        rules: [],
+        product: '下单中心',
+      })
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      // The lane is the row the step is drawn in: who is answerable for it.
+      const described = await tool('business_describe').execute({
+        method: 'GET',
+        path: '/api/alerts',
+        chain: '预警中心',
+        lane: '交易台',
+        project_root: root,
+      })
+      assert.equal(described.lane, '交易台')
+
+      // The channel and the retry are what the code cannot say out loud.
+      const proposed = await tool('business_propose_link').execute({
+        from: '预警中心',
+        to: '下单中心',
+        reason: '预警触发之后下单',
+        via: 'queue:alerts',
+        channel: 'mq',
+        retry: '重试 3 次，每次隔 10 秒',
+        project_root: root,
+      })
+      assert.equal(proposed.proposal.channel, 'mq')
+      assert.equal(proposed.proposal.retry, '重试 3 次，每次隔 10 秒')
+
+      // The chain says which lane every step belongs to.
+      const read = await tool('business_chain').execute({
+        name: '预警中心',
+        project_root: root,
+      })
+      assert.ok(read.chain.steps.length >= 1)
+      assert.equal(read.chain.steps[0].lane, '交易台')
+      assert.ok(Array.isArray(read.chain.steps[0].branches))
+    } finally {
+      graph.close()
+    }
+  })
 })

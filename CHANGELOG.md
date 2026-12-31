@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
+A chain can be read three ways, and a person can join the chains by hand.
+
+An agent that has to answer "how does this work" now gets the **lane** of
+every step — who is answerable for it — the **places the code forks**, and
+the **way two chains talk to each other**: over what, and what happens when
+nothing comes back. The last two are business facts that no static analyser
+can find, so the agent is asked for them and a person decides.
+
+### Added
+
+- **`business_describe` takes a lane** — who is answerable for a step. It
+  comes back on the entry, and the swimlane draws the step in that row.
+- **`business_chain` says the lane of every step** — and whether the lane was
+  written down or read from the code.
+- **`business_chain` says where the code forks** — the decisions of a step,
+  with the file, the line and the condition, so the agent knows where the
+  step is not one thing.
+- **`business_propose_link` takes `channel` and `retry`** — how the two talk
+  to each other (rpc, mq, http) and what happens when the answer does not
+  arrive. Both come back on the proposal and on the chain.
+- **The wiring desk** — `business-graph serve` opens it at `/wiring`: two
+  chains are joined by hand, a chain is renamed and reordered, a step is
+  given its lane, and the requests that wait for a decision are answered.
+
+### Changed
+
+- **The core it embeds is 0.8.0** — the plugin carries the core that draws
+  the swimlane, the sequence and the steps and rules, that folds a chain
+  away, and that reads the lane of a step off the file the code lives in.
+
 ## [0.5.0] - 2026-12-31
 
 A rule may name an interface, and a big repository is read within limits that

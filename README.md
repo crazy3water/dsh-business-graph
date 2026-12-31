@@ -210,7 +210,6 @@ one.
 ### When two entries are one business
 
 There is one shape of product the static analyser cannot follow on its own:
-
 ```python
 # backend/app/strategy/monitor.py
 for rule in rules:                       # the rules come from the database…
@@ -262,6 +261,43 @@ hand, which is how a chain begins:
 
 > Agent: (calls `business_boundary` with the action `add`, the kind `job`, the identity
 > `nightly.pipeline`, the file `backend/app/jobs/nightly.py` and the chain `盘后管道`)
+
+### Reading a chain three ways
+
+A chain is read in three ways, and the plugin hands the agent all three:
+
+| View | The question it answers |
+| --- | --- |
+| **泳道流程图** — the swimlane | Who is answerable for each step, in which order, and where the code forks |
+| **交互时序图** — the sequence | How the steps talk to each other, over what, and what happens when nothing comes back |
+| **步骤与规则** — the steps and the rules | What is written down, next to the code it came from, and what is still unknown |
+
+The **lane** is who is answerable for a step. It is a business fact, so the agent is asked for it
+and a person confirms it:
+
+> Agent: (calls `business_describe` with the method, the path and the lane `监控服务`)
+
+When nobody wrote a lane down, the name of the file the code lives in is the closest thing the
+code can say, and the chain says so: `lane_source` is `written` or `module`.
+
+The **sequence** shows what the code cannot: which call goes over the wire, and what happens when
+the answer does not come back. Both are written down with the handover, and the agent is the one
+who reads the code and knows:
+
+> Agent: (calls `business_propose_link` with the two chains, the reason, the channel `mq` and the
+> retry `重试 3 次，每次隔 10 秒`)
+
+Every chain is a card that can be folded away on the page, and there is a button that opens or
+closes all of them — a repository with thirty chains is readable again.
+
+### The wiring desk
+
+The page a person uses to join the chains by hand lives at `/wiring` of
+`business-graph serve`, and the export writes it as `wiring.html`. On the desk the chains are
+joined (with the two steps that hand over, why they are one, and what they hand over through), a
+chain is renamed and reordered, a step is given its lane, and the requests that wait for a
+decision are answered. Nothing is written behind your back: every button posts to the local
+server, and the static page falls back to printing the command line to run.
 
 ### In the sidebar
 
