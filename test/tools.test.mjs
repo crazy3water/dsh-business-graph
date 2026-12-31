@@ -1049,6 +1049,81 @@ describe('the chain tools', () => {
     }
   })
 
+  it('shows what one step of a written chain hands to the next', async () => {
+    const { root } = makeRepository('chain-handover')
+    const graph = makeProduct(root)
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      await tool('business_chain_write').execute({
+        action: 'create',
+        name: '告警链',
+        project_root: root,
+      })
+      await tool('business_chain_write').execute({
+        action: 'add',
+        name: '告警链',
+        method: 'POST',
+        path: '/api/alerts',
+        at: 1,
+        project_root: root,
+      })
+      await tool('business_chain_write').execute({
+        action: 'add',
+        name: '告警链',
+        method: 'GET',
+        path: '/api/alerts',
+        at: 2,
+        project_root: root,
+      })
+
+      // The two steps stand next to each other, but nobody has said why.
+      const asked = await tool('business_seams').execute({ project_root: root })
+      const unanswered = asked.candidates.filter((candidate) => candidate.kind === 'no_reason')
+      assert.equal(unanswered.length, 1)
+      assert.equal(unanswered[0].from_method, 'POST')
+      assert.equal(unanswered[0].to_method, 'GET')
+      assert.match(unanswered[0].action, /propose link "告警链"/)
+
+      const proposed = await tool('business_propose_link').execute({
+        from: '告警链',
+        to: '告警链',
+        from_entry: { method: 'POST', path: '/api/alerts' },
+        to_entry: { method: 'GET', path: '/api/alerts' },
+        reason: '写进去的告警，被读出来给人看',
+        via: 'user_data/alerts',
+        project_root: root,
+      })
+      assert.equal(proposed.proposal.status, 'pending')
+
+      await tool('business_decide_proposals').execute({
+        ids: [proposed.proposal.id],
+        decision: 'approved',
+        project_root: root,
+      })
+
+      const read = await tool('business_chain').execute({
+        name: '告警链',
+        project_root: root,
+      })
+      const second = read.chain.steps.find((step) => step.method === 'GET')
+      assert.equal(second.seam_in.kind, 'link')
+      assert.equal(second.seam_in.detail, '写进去的告警，被读出来给人看')
+      assert.equal(second.seam_in.via, 'user_data/alerts')
+
+      // The question is not asked a second time.
+      const askedAgain = await tool('business_seams').execute({ project_root: root })
+      assert.equal(
+        askedAgain.candidates.filter((candidate) => candidate.kind === 'no_reason').length,
+        0,
+      )
+    } finally {
+      graph.close()
+    }
+  })
+
   it('asks for two chains to be joined and decides the request', async () => {
     const { root } = makeRepository('link-round-trip')
     const graph = makeProduct(root)

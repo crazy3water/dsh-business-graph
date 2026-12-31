@@ -2235,9 +2235,10 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
     description:
       'Read the business chains of a project: the entries that belong to one ' +
       'product, in the order the seams give, and the entries that belong to ' +
-      'no chain yet. A chain is not written down — it is read from the ' +
-      'entries and the rules every time, so it is never older ' +
-      'than what it is made of. Use it to see what the product does, step by ' +
+      'no chain yet. A chain that was never written down is read from the ' +
+      'entries and the rules every time, so it is never older than what it ' +
+      'is made of; a chain somebody wrote down keeps the order that person ' +
+      'gave it. Use it to see what the product does, step by ' +
       'step, rather than as a list of endpoints.',
     parameters: {
       type: 'object',
@@ -2522,6 +2523,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                             kind: { type: 'string' },
                             detail: { type: 'string' },
                             status: { type: 'string' },
+                            via: { type: 'string' },
                             source_name: { type: 'string' },
                             site_file: { type: 'string' },
                             site_line: { type: 'number' },
@@ -2643,7 +2645,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
               path: string
               rules: unknown[]
               chain: unknown[]
-              seam_in: { detail: string } | null
+              seam_in: { detail: string; kind?: string } | null
               gaps: Array<{ message: string }>
             }>
             gaps: Array<{ message: string }>
@@ -2657,7 +2659,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           .map(
             (step) =>
               `  ${step.order}. ${step.method} ${step.path} — ${step.rules.length} 条规则, ` +
-              `${step.chain.length} 个代码点${step.seam_in ? `\n     接缝: ${step.seam_in.detail}` : ''}` +
+              `${step.chain.length} 个代码点${step.seam_in ? `\n     ${step.seam_in.kind === 'link' ? '写下的关系' : '接缝'}: ${step.seam_in.detail}` : ''}` +
               `${step.gaps.length ? `\n     未知: ${step.gaps.map((gap) => gap.message).join('; ')}` : ''}`,
           )
           .join('\n')
@@ -2701,16 +2703,22 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                 summary: step.summary,
                 product: step.product,
                 status: step.status,
-                seam_in: step.seamIn
-                  ? {
-                      kind: step.seamIn.kind,
-                      detail: step.seamIn.detail,
-                      status: step.seamIn.status,
-                      ...(step.seamIn.site === undefined
-                        ? {}
-                        : { site_file: step.seamIn.site.file, site_line: step.seamIn.site.line }),
-                    }
-                  : null,
+                seam_in: (() => {
+                  // What a person wrote down comes first: it says why one step
+                  // hands its result to the next. The seam of the code is what
+                  // is left when nobody wrote anything down.
+                  const seam = step.linkIn ?? step.seamIn
+                  if (!seam) return null
+                  return {
+                    kind: seam.kind,
+                    detail: seam.detail,
+                    status: seam.status,
+                    ...(seam.via === undefined ? {} : { via: seam.via }),
+                    ...(seam.site === undefined
+                      ? {}
+                      : { site_file: seam.site.file, site_line: seam.site.line }),
+                  }
+                })(),
                 chain: step.chain.map((node) => ({
                   symbol: node.symbol,
                   file: node.file,
@@ -2982,11 +2990,14 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
     name: 'business_seams',
     description:
       'Find the pairs of entries that look like one thing but are not joined ' +
-      'yet: two entries that touch the same data, two that reach each other ' +
-      'in code, two that share a file, and two steps of one chain with ' +
-      'nothing between them. The tool does not judge — it points at the ' +
-      'places where the business was cut in two. Read the code of both ' +
-      'entries before saying whether they are one thing.',
+      'yet: two entries that reach each other in code, two that share a ' +
+      'file, two steps of one chain with nothing between them, and two steps ' +
+      'of a chain whose order was written down but whose handover was not — ' +
+      'that last one asks what the first step hands to the second. The tool ' +
+      'does not judge — it points at the places where the business was cut ' +
+      'in two. Read the code of both entries before saying whether they are ' +
+      'one thing, and write the reason down with ' +
+      '`business_propose_link`.',
     parameters: {
       type: 'object',
       properties: {

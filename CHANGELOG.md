@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+The agent can now read what one step of a chain hands to the next, and ask
+for it when nobody wrote it down.
+
+### Added
+
+- **`business_seams` reports the new kind** — two steps of a chain whose order
+  was written down but whose handover was not. The candidate carries the
+  command that answers it.
+
+### Changed
+
+- **The chain shows the written handover** — the `seam_in` of a step is the
+  reason a person wrote down, with the `via` when it is known. The seam of
+  the code is what is left when nobody wrote anything down.
+- **`business_propose_link` says it joins two steps of one chain too** — with
+  both steps named.
+
 ## [0.2.1] - 2026-12-31
 
 ### Fixed
