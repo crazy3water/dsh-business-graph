@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-31
+
+### Added
+
+- **A candidate carries its own request** — `business_seams` returns the
+  `proposal` of every candidate: the two chains and the two entries, ready to
+  be sent to `business_propose_link`.
+
+### Changed
+
+- **`business_seams` says what the agent does next** — read the code of both
+  entries, decide whether they are one thing, and answer it with
+  `business_propose_link`. A reason that is only said in the answer is lost.
+
 ## [0.3.0] - 2026-12-31
 
 The agent can now read what one step of a chain hands to the next, and ask

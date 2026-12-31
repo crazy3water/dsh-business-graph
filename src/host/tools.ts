@@ -2992,12 +2992,18 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
       'Find the pairs of entries that look like one thing but are not joined ' +
       'yet: two entries that reach each other in code, two that share a ' +
       'file, two steps of one chain with nothing between them, and two steps ' +
-      'of a chain whose order was written down but whose handover was not — ' +
-      'that last one asks what the first step hands to the second. The tool ' +
-      'does not judge — it points at the places where the business was cut ' +
-      'in two. Read the code of both entries before saying whether they are ' +
-      'one thing, and write the reason down with ' +
-      '`business_propose_link`.',
+      'of a chain whose order was written down but whose handover was not. ' +
+      'The tool does not judge — it points at the places where the business ' +
+      'was cut in two, and every candidate carries the request that would ' +
+      'answer it in `proposal`. What the agent does with a candidate: read ' +
+      'the code of both entries — the chain of each is in ' +
+      '`business_chain` — and decide whether they are one thing. When they ' +
+      'are, answer it: call `business_propose_link` with the `proposal` of ' +
+      'the candidate, one sentence of reason, the `via` (the table, the file ' +
+      'or the topic the two stand on) when it is known, and the `evidence` ' +
+      '(`file:line`) where the handover happens. A reason that is only said ' +
+      'in the answer is lost: it belongs in the graph, where a person can ' +
+      'approve it.',
     parameters: {
       type: 'object',
       properties: {
@@ -3054,6 +3060,33 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
                 source_name: { type: 'string' },
                 site_file: { type: 'string' },
                 site_line: { type: 'number' },
+                proposal: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    from: { type: 'string' },
+                    to: { type: 'string' },
+                    from_entry: {
+                      type: 'object',
+                      additionalProperties: false,
+                      properties: {
+                        method: { type: 'string' },
+                        path: { type: 'string' },
+                      },
+                      required: ['method', 'path'],
+                    },
+                    to_entry: {
+                      type: 'object',
+                      additionalProperties: false,
+                      properties: {
+                        method: { type: 'string' },
+                        path: { type: 'string' },
+                      },
+                      required: ['method', 'path'],
+                    },
+                  },
+                  required: ['from', 'to', 'from_entry', 'to_entry'],
+                },
               },
               required: ['id', 'kind', 'reason', 'action', 'status', 'from_method', 'from_path', 'to_method', 'to_path'],
             },
@@ -3129,6 +3162,16 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           ...(candidate.site === undefined
             ? {}
             : { site_file: candidate.site.file, site_line: candidate.site.line }),
+          ...(candidate.proposal === undefined
+            ? {}
+            : {
+                proposal: {
+                  from: candidate.proposal.from,
+                  to: candidate.proposal.to,
+                  from_entry: candidate.proposal.from_entry,
+                  to_entry: candidate.proposal.to_entry,
+                },
+              }),
         })),
         warnings: [
           ...(guessed ? [`the repository was guessed: ${root}`] : []),
@@ -3153,7 +3196,9 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
       'missing one. Give the reason and, when it is known, the file and line ' +
       'where the handover happens. Two steps of the *same* chain can be ' +
       'joined as well, when both of them are named: that is how one says ' +
-      'which of the two happens first.',
+      'what the first step hands to the second. The `proposal` of a ' +
+      'candidate of `business_seams` is exactly this request, ready to be ' +
+      'sent.',
     parameters: {
       type: 'object',
       properties: {

@@ -1086,6 +1086,17 @@ describe('the chain tools', () => {
       assert.equal(unanswered[0].from_method, 'POST')
       assert.equal(unanswered[0].to_method, 'GET')
       assert.match(unanswered[0].action, /propose link "告警链"/)
+      // The candidate carries the request that would answer it.
+      assert.equal(unanswered[0].proposal.from, '告警链')
+      assert.equal(unanswered[0].proposal.to, '告警链')
+      assert.deepEqual(unanswered[0].proposal.from_entry, {
+        method: 'POST',
+        path: '/api/alerts',
+      })
+      assert.deepEqual(unanswered[0].proposal.to_entry, {
+        method: 'GET',
+        path: '/api/alerts',
+      })
 
       const proposed = await tool('business_propose_link').execute({
         from: '告警链',
