@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+A rule may name an interface, and a big repository is read within limits that
+can be raised.
+
+### Added
+
+- **A rule may name an interface** — `business_boundary` with the action
+  `rule` takes `implements`, and the classes that implement it are found in
+  Java, C#, Kotlin, TypeScript and Python. The name is matched as the code
+  writes it, so `OrderPort` finds `com.example.spi.OrderPort` too.
+- **The scan takes limits** — `business_boundary` with the action `scan` takes
+  `max_files` (20000 by default) and `max_per_rule` (1000 by default), and
+  says out loud which limit was reached.
+
+### Changed
+
+- **The core it embeds is 0.7.0** — the plugin carries the core that reads the
+  doors of a class that implements an interface, that reads a directory named
+  `out`, and that writes a confirmed rule onto a door a person locked.
+
 ## [0.4.0] - 2026-12-31
 
 The plugin now ships its working method as a skill, so an agent that has the

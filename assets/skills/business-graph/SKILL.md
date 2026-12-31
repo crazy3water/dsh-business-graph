@@ -32,6 +32,7 @@ codegraph init <仓库路径>
 | 弄清一条业务链 | `business_chains()` → `business_chain(name)` 看步骤、每步的调用链、步与步之间已写下的关系 |
 | 找出断掉的地方 | `business_seams()` → 候选只是「值得看的位置」，读代码判断，再 `business_propose_link(...)` 回答 |
 | 给入口起业务名 | `business_describe(method, path, chain, title, summary)` |
+| 找出索引不知道的门 | `business_boundary(action='rule', name, kind, ...)` 写一条规则：门戴的注解、门在的路径、门名字的形状、或者门所在类**实现的接口** → `business_boundary(action='scan')` 按规则找门并写进图里。仓库大时给 `max_files` / `max_per_rule` 放宽上限 |
 | 写定链的顺序 | `business_chain_write(action='create'/'add'/'move'/'remove', name, method, path, to)` |
 | 批量过一遍决策点 | `business_review(method, path, items)` —— 每条答「有业务含义」或「没有，就是普通代码」 |
 | 看还差多少 | `business_coverage()` —— 哪些入口没人看过、哪些规则还空着 |

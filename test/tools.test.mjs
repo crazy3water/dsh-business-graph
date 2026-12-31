@@ -629,6 +629,106 @@ describe('the tools', () => {
     }
   })
 
+  it('finds the doors of the classes that implement an interface', async () => {
+    const { root } = makeRepository('boundary-implements')
+    const file = 'backend/app/rpc/OrderService.java'
+    mkdirSync(dirname(join(root, file)), { recursive: true })
+    writeFileSync(
+      join(root, file),
+      [
+        'package com.example.order;',
+        '',
+        'public class OrderService implements OrderPort {',
+        '    public void createOrder(String item) {',
+        '        System.out.println(item);',
+        '    }',
+        '',
+        '    private void helper() {',
+        '    }',
+        '}',
+        '',
+      ].join('\n'),
+    )
+    const graph = freshGraph()
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      await tool('business_boundary').execute({
+        action: 'rule',
+        name: 'order-port',
+        kind: 'rpc',
+        implements: 'OrderPort',
+        scope: 'method',
+        identity_template: '{package}.{class}#{method}',
+        project_root: root,
+      })
+
+      const listed = await tool('business_boundary').execute({
+        action: 'list',
+        project_root: root,
+      })
+      assert.equal(listed.rules[0].implements, 'OrderPort')
+
+      const scanned = await tool('business_boundary').execute({
+        action: 'scan',
+        project_root: root,
+      })
+      assert.equal(scanned.doors.length, 1, 'the method of the class was found')
+      assert.equal(scanned.doors[0].symbol, 'createOrder')
+      assert.equal(scanned.doors[0].identity, 'com.example.order.OrderService#createOrder')
+    } finally {
+      graph.close()
+    }
+  })
+
+  it('stops the scan at the limits it is given', async () => {
+    const { root } = makeRepository('boundary-limits')
+    const source = [
+      'package com.example.order;',
+      '',
+      'public class OrderService implements OrderPort {',
+      '    public void createOrder(String item) {',
+      '        System.out.println(item);',
+      '    }',
+      '}',
+      '',
+    ].join('\n')
+    for (const name of ['One', 'Two', 'Three']) {
+      const file = `backend/app/rpc/${name}.java`
+      mkdirSync(dirname(join(root, file)), { recursive: true })
+      writeFileSync(join(root, file), source)
+    }
+    const graph = freshGraph()
+    try {
+      const ctx = fakeContext()
+      registerGraphTools(ctx, graph)
+      const tool = (name) => ctx.registered.find((entry) => entry.name === name)
+
+      await tool('business_boundary').execute({
+        action: 'rule',
+        name: 'order-port',
+        kind: 'rpc',
+        implements: 'OrderPort',
+        project_root: root,
+      })
+
+      const scanned = await tool('business_boundary').execute({
+        action: 'scan',
+        max_files: 1,
+        project_root: root,
+      })
+      assert.equal(scanned.doors.length, 1, 'only one file was read')
+      assert.ok(
+        scanned.warnings.some((warning) => warning.includes('--max-files')),
+        `the limit is said out loud: ${JSON.stringify(scanned.warnings)}`,
+      )
+    } finally {
+      graph.close()
+    }
+  })
+
   it('puts a door in by hand — that is how a chain begins', async () => {
     const { root } = makeRepository('boundary-new')
     const graph = freshGraph()

@@ -1196,6 +1196,25 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           type: 'string',
           description: 'The shape of the name of the symbol, e.g. "run_*".',
         },
+        implements: {
+          type: 'string',
+          description:
+            'The interface the class implements, e.g. "OrderPort". The doors ' +
+            'are the methods of the classes that implement it — for code that ' +
+            'carries no annotation at all.',
+        },
+        max_files: {
+          type: 'number',
+          description:
+            'How many files the scan may read. For the "scan" action; the ' +
+            'default is 20000.',
+        },
+        max_per_rule: {
+          type: 'number',
+          description:
+            'How many doors one rule may find. For the "scan" action; the ' +
+            'default is 1000.',
+        },
         scope: {
           type: 'string',
           enum: ['class', 'method'],
@@ -1325,6 +1344,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
             ...(rule.match?.annotations ? { annotations: rule.match.annotations } : {}),
             ...(rule.match?.path ? { path: rule.match.path } : {}),
             ...(rule.match?.symbol ? { symbol: rule.match.symbol } : {}),
+            ...(rule.match?.implements ? { implements: rule.match.implements } : {}),
             ...(rule.identity ? { identity: rule.identity } : {}),
             ...(rule.chain ? { chain: rule.chain } : {}),
             ...(rule.title ? { title: rule.title } : {}),
@@ -1335,6 +1355,8 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
       if (action === 'scan') {
         const result = await context.service.scanBoundaries(root, {
           write: !bool(input.dry_run),
+          maxFiles: num(input.max_files),
+          maxPerRule: num(input.max_per_rule),
         })
         return {
           action,
@@ -1342,6 +1364,7 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           rules: result.rules,
           written: result.written,
           kept: result.kept,
+          warnings: result.warnings,
           doors: result.candidates.map((candidate) => ({
             kind: candidate.kind,
             identity: candidate.identity,
@@ -1434,11 +1457,13 @@ export function registerGraphTools(ctx: Context, context: GraphContext): () => v
           : []
         const glob = trimmed(input.glob)
         const symbol = trimmed(input.symbol_pattern)
-        if (annotations.length > 0 || glob || symbol) {
+        const implementsInterface = trimmed(input.implements)
+        if (annotations.length > 0 || glob || symbol || implementsInterface) {
           rule.match = {}
           if (annotations.length > 0) rule.match.annotations = annotations
           if (glob) rule.match.path = glob
           if (symbol) rule.match.symbol = symbol
+          if (implementsInterface) rule.match.implements = implementsInterface
         }
         const scope = trimmed(input.scope)
         if (scope === 'class' || scope === 'method') rule.scope = scope

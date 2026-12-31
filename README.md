@@ -152,7 +152,7 @@ what order, and where was it cut in two*.
 | `business_paths` | **The requirement-assessment tool**: what a change on that term would touch — known rules, uncovered decision points, knowledge gaps and a rough effort level |
 | `business_confirm` | Write one business rule into the graph, anchored at a `file:line` the analysis reported; **a rule without evidence is refused** |
 | `business_describe` | **Name a boundary**: the business chain it belongs to, the name the product gives it and a one-line summary. The analysis said what the code does; this says what the business calls it |
-| `business_boundary` | **The doors the index does not know**: an RPC service, a queue consumer, a scheduled job. The rules live in the repository (`.business-graph/boundaries.yaml`), next to the code they talk about. The action `rule` writes a rule, `list` reads them, `rule_remove` takes one away; the action `scan` runs the rules and puts the doors it finds into the graph; the action `add` puts one door in by hand — adding a door by hand is how a chain begins — and `remove` takes a door out again |
+| `business_boundary` | **The doors the index does not know**: an RPC service, a queue consumer, a scheduled job. The rules live in the repository (`.business-graph/boundaries.yaml`), next to the code they talk about. A rule may name the annotation the door carries, the path it lives in, the shape of its name, or the interface its class implements. The action `rule` writes a rule, `list` reads them, `rule_remove` takes one away; the action `scan` runs the rules and puts the doors it finds into the graph — with `max_files` and `max_per_rule` to bound a big repository; the action `add` puts one door in by hand — adding a door by hand is how a chain begins — and `remove` takes a door out again |
 | `business_review` | **Judge a whole round at once**: which decision points carry a rule and which are plumbing, written down in one call. A confirmed point becomes a rule; a dismissed point is remembered as *looked at and not product knowledge*, so it is not raised again |
 | `business_coverage` | **The knowledge coverage map**: five dimensions (entry, capability, rules, decisions, chain) and one row per entry, worst-known first — what the team knows and what is still dark |
 | `business_graph` | The whole graph as nodes and edges: capabilities, entries, rules, the code decisions that carry them, and the symbols in between |
@@ -242,12 +242,20 @@ service, it writes down how to recognise it:
 > Agent: (calls `business_boundary` with the action `rule`, the name `rpc-classes`, the kind `rpc`,
 > the annotation `@RPC` and the path `**/rpc/**`)
 
+Many doors wear no annotation at all: they are the methods of a class that implements a known
+interface. The rule may name that interface instead:
+
+> Agent: (calls `business_boundary` with the action `rule`, the name `order-port`, the kind `rpc`,
+> the interface `OrderPort` and the scope `method`)
+
 The rules live in `.business-graph/boundaries.yaml` in the repository, so they are reviewed,
 versioned and shipped with the code they describe.
 
-Then the doors are found and put into the graph:
+Then the doors are found and put into the graph. A big repository is read within limits, and the
+agent may raise them:
 
-> Agent: (calls `business_boundary` with the action `scan`)
+> Agent: (calls `business_boundary` with the action `scan`, and `max_files` 50000 when the
+> repository is big)
 
 And a door no rule can point at — a job the code registers by calling a scheduler — is put in by
 hand, which is how a chain begins:
