@@ -4,6 +4,11 @@
 > convention" — and it comes back with the entries that sentence touches, the branches that decide,
 > and the rules someone already confirmed, every one of them anchored at `file:line`.
 
+![The graph the agent works from: the entries of a product, the rules someone confirmed with the file and the line they were read from, and the decisions that carry them](docs/images/graph-view.png)
+
+The core is [`business-graph`](https://github.com/crazy3water/business-graph) — a library and a CLI
+that know nothing about any harness. This repository is the DeepSeek Harness plugin around it.
+
 ## What it solves
 
 A requirement says "the quota cap is 10,000". That rule lives in a branch of a service file, next to
@@ -103,7 +108,7 @@ The core's own plan for what each version is for lives in
 dsh plugin --profile web add dsh-business-graph
 
 # 2. the foundation: CodeGraph CLI
-npm i -g @colbycode/codegraph
+npm i -g @colbymchenry/codegraph
 
 # 3. index the repository you want to analyse (run inside it)
 cd /path/to/your-repo && codegraph init

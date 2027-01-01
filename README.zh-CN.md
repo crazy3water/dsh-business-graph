@@ -2,6 +2,11 @@
 
 > 用产品自己的话提一句需求——「预警按策略口径展示」——AI 就能指出这句话会碰到哪些入口、哪些分支做决定、哪些规则人已经确认过，而且每一条都钉在 `文件:行号` 上。
 
+![AI 读的那张图：产品的入口、人已经确认的规则（连同它被读到的文件与行号）、以及承载这些规则的判断点](docs/images/graph-view.png)
+
+内核是 [`business-graph`](https://github.com/crazy3water/business-graph)——一个不认识任何 harness 的库和
+命令行工具。这个仓库是套在它外面的 DeepSeek Harness 插件。
+
 ## 它解决什么
 
 需求文档说「额度上限是 10000」，这条规则写在某个服务文件的一个分支里，旁边还挤着三个纯技术判断；需求文档说「预警按策略口径展示」，这条规则在另一个仓库。
@@ -69,7 +74,7 @@ CodeGraph 提供「代码怎么连在一起」，业务图谱提供「哪些连�
 dsh plugin --profile web add dsh-business-graph
 
 # 2. 底座：CodeGraph CLI
-npm i -g @colbycode/codegraph
+npm i -g @colbymchenry/codegraph
 
 # 3. 给你要分析的仓库建立索引（在你自己的项目目录里执行）
 cd /path/to/your-repo && codegraph init

@@ -13,7 +13,7 @@ You need Node 22.19+ or 24+, and a CodeGraph index for the project you want
 to analyse:
 
 ```bash
-npm install -g @colbycode/codegraph
+npm install -g @colbymchenry/codegraph
 cd /path/to/your/project
 codegraph init
 ```

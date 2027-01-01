@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-01
+
+The repository now says what it is, in the places people look for it.
+
+### Added
+
+- **A picture of the graph** (`docs/images/`) — what the agent works from,
+  drawn: the entries, the rules someone confirmed with the file and the line
+  they were read from, and the decisions that carry them.
+
+### Fixed
+
+- **The CodeGraph package name in the install instructions** — it pointed at
+  `@colbycode/codegraph`, which is not on npm; the package is
+  `@colbymchenry/codegraph`. The runtime already tried both; the docs now
+  name the one that exists.
+
+### Changed
+
+- **The package says what it does** — the description on npm now names the
+  thing, and the keywords name the fields it is found in.
+
 ## [0.6.0] - 2026-12-31
 
 A chain can be read three ways, and a person can join the chains by hand.

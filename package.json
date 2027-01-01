@@ -1,7 +1,7 @@
 {
   "name": "dsh-business-graph",
-  "version": "0.6.0",
-  "description": "Bind product language to code for the DeepSeek Harness: a business graph whose nodes are capabilities, entries, rules and the code decisions that carry them. The agent resolves a business term into the code paths it touches, so a requirement can be assessed against what the product already does.",
+  "version": "0.6.1",
+  "description": "Business map for the DeepSeek Harness: the agent reads product rules with the file and line each one came from, and can see what nobody has written down yet.",
   "keywords": [
     "deepseek",
     "deepseek-harness",
@@ -9,9 +9,13 @@
     "dsh-plugin",
     "business-graph",
     "codegraph",
-    "knowledge-base",
+    "code-graph",
+    "knowledge-graph",
+    "static-analysis",
+    "business-logic",
+    "requirements-tracing",
     "product-knowledge",
-    "requirement-assessment",
+    "ai-agents",
     "sidebar"
   ],
   "author": "crazy3water",
@@ -42,7 +46,8 @@
     "README.zh-CN.md",
     "CHANGELOG.md",
     "CONTRIBUTING.md",
-    "LICENSE"
+    "LICENSE",
+    "docs/images"
   ],
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
