@@ -1,13 +1,38 @@
 # Business Graph
 
-> Give the agent a sentence in the product's own language — "alerts are shown by strategy
-> convention" — and it comes back with the entries that sentence touches, the branches that decide,
-> and the rules someone already confirmed, every one of them anchored at `file:line`.
+> **A tool for the agent.** It lets an AI explain a product's business interaction chain in minutes,
+> and binds that business chain to the chain of code it lives in — every rule carrying the file and
+> the line it was read from.
 
 ![The graph the agent works from: the entries of a product, the rules someone confirmed with the file and the line they were read from, and the decisions that carry them](docs/images/graph-view.png)
 
 The core is [`business-graph`](https://github.com/crazy3water/business-graph) — a library and a CLI
 that know nothing about any harness. This repository is the DeepSeek Harness plugin around it.
+
+## What it is for
+
+The agent is the reader. Three things it can do with the graph that it cannot do without it:
+
+- **Business knowledge handover** — a new engineer, or a fresh session, asks "how does this actually
+  work?" and gets the chain, its steps, and the rules someone already confirmed, each with
+  `file:line`.
+- **Understanding a process** — "what does the order flow do, step by step?" and the agent answers
+  with the swimlane: who owns each step, in what order, where the code forks, and what each step
+  hands to the next.
+- **Systematic assessment while iterating** — "if we change this business point, what else moves?"
+  and the agent reads the answer off the recorded rules and the recorded handovers instead of out of
+  memory.
+
+Two things make that possible:
+
+- **The business chain is a chain of doors.** A step is an entry — a route, an RPC service, a queue
+  consumer, a scheduled job — and it carries a lane (who is answerable for it), the places the code
+  forks, and what it hands to the next step. A chain reads three ways: swimlane, sequence, and steps
+  and rules.
+- **Every step is bound to the code chain behind it.** The call chain is real — it comes from the
+  CodeGraph index, with file, line and role — and every rule is stored together with the line it was
+  read from. The business chain and the code chain are two views of one thing, not two documents
+  that drift apart.
 
 ## What it solves
 
@@ -39,15 +64,15 @@ Business Graph makes that binding explicit, and every rule carries `file:line` e
   consumer, a scheduled job: a small file, `.business-graph/boundaries.yaml`, says how to recognise
   them, next to the code they talk about.
 
-## The wedge today: product knowledge handover
+## The wedge today: handover first
 
-This tool chases one scenario for now: **product knowledge handover** — when a product changes
-hands, or is handed to an AI to keep building, the team needs to know, in bounded time, "what the
-business rules of this product are, which line of code each one sits on, and which ones nobody
-knows yet".
+Of the three uses above, this tool chases one for now: **product knowledge handover** — when a
+product changes hands, or is handed to an AI to keep building, the team needs to know, in bounded
+time, "what the business rules of this product are, which line of code each one sits on, and which
+ones nobody knows yet".
 
-Requirement assessment, impact analysis and requirement documents are branches that grow out of
-this scenario. They are not the main battleground.
+Understanding a process and assessing a change are branches that grow out of this scenario. They
+are not the main battleground.
 
 ### How to tell whether it is working: three metrics
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2027-01-01
+
+The plugin now says what it is *for*, not only what it does.
+
+### Changed
+- README.md / README.zh-CN.md: lead with the purpose — a tool for the agent, which explains a product's
+  business interaction chain in minutes and binds that chain to the code chain behind it — and state the
+  three uses it serves: handover, understanding a process, and systematic assessment while iterating.
+- The handover scenario stays the wedge, but it is now one of three uses rather than the whole story.
+- assets/skills/business-graph/SKILL.md: the description the agent reads first now states the purpose and
+  the three uses; the body explains how the business chain and the code chain are bound to each other.
+
 ## [0.6.1] - 2027-01-01
 
 The repository now says what it is, in the places people look for it.

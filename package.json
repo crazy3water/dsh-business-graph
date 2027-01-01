@@ -1,7 +1,7 @@
 {
   "name": "dsh-business-graph",
-  "version": "0.6.1",
-  "description": "Business map for the DeepSeek Harness: the agent reads product rules with the file and line each one came from, and can see what nobody has written down yet.",
+  "version": "0.6.2",
+  "description": "Business graph for the DeepSeek Harness: the agent explains how the product works, follows the business interaction chain, and binds it to the code chain — every rule at file:line.",
   "keywords": [
     "deepseek",
     "deepseek-harness",
