@@ -122,6 +122,9 @@ Both packages are on npm (`dsh-business-graph`, `business-graph`) and both are o
 default; it picks a new release up within minutes — ask it to catch up with
 `curl -X PUT https://registry.npmmirror.com/dsh-business-graph/sync`.
 
+It is also in the [DSH plugin market](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin), and
+if it saved you an afternoon, a star helps the next person find it.
+
 A release published in the last 24 hours is not installed by the plain `add` (the package manager
 only takes versions that have been out for a day). To try the newest one straight away, name it:
 `dsh plugin --profile web add dsh-business-graph@0.1.0`.

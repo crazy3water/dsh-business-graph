@@ -87,6 +87,9 @@ npm i -g business-graph
 [GitHub](https://github.com/crazy3water/dsh-business-graph)。国内 npm 默认走镜像，新版本通常几分钟内
 跟上——也可以主动让它同步：`curl -X PUT https://registry.npmmirror.com/dsh-business-graph/sync`。
 
+它也进了 [DSH 插件市场](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)；如果它替你省下了一个
+下午，点个 star 能帮下一个人找到它。
+
 刚发布 24 小时内的版本不会被普通的 `add` 装上（包管理器只取发布满一天的版本）。想立刻试最新的一版，
 就把版本号写上：`dsh plugin --profile web add dsh-business-graph@0.1.0`。
 
